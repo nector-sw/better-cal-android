@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">BetterCalendar M365</string>
+    <string name="back">Zurück</string>
+    <string name="accounts">Konten</string>
+    <string name="add_account">Konto hinzufügen</string>
+    <string name="no_accounts">Fügen Sie ein Konto hinzu, um Ihre Kalender zu verbinden.</string>
+    <string name="label">Kontobezeichnung</string>
+    <string name="client_id">Anwendungs-ID (Client-ID)</string>
+    <string name="client_help">Geben Sie die GUID Ihrer Entra-App-Registrierung ein.</string>
+    <string name="tenant">Mandant</string>
+    <string name="tenant_help">Geben Sie eine Mandantendomäne oder eine Verzeichnis-ID (GUID) ein.</string>
+    <string name="save">Konto speichern</string>
+    <string name="signed_in">Angemeldet</string>
+    <string name="sign_in_needed">Anmeldung erforderlich</string>
+    <string name="state_error">Fehler · siehe Diagnose</string>
+    <string name="sign_in">Anmelden</string>
+    <string name="sign_out">Abmelden</string>
+    <string name="remove">Entfernen</string>
+    <string name="remove_title">%1$s entfernen?</string>
+    <string name="remove_message">Das Konto und seine Kalender werden aus dieser App entfernt.</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="refresh">Aktualisieren</string>
+    <string name="calendars">Kalender</string>
+    <string name="no_calendars">Keine Kalender gespeichert.</string>
+    <string name="diagnostics">Diagnose</string>
+    <string name="settings">Einstellungen</string>
+    <string name="phase_one">Die Kalenderansichten folgen in Phase 1.</string>
+    <string name="settings_stub">In Phase 0 sind keine Einstellungen verfügbar.</string>
+    <string name="version">Version %1$s (%2$d)</string>
+    <string name="diag_tenant">Mandant · %1$s</string>
+    <string name="diag_upn">UPN · %1$s</string>
+    <string name="diag_expiry">Token gültig bis · %1$s</string>
+    <string name="diag_error">Letzter Fehler · %1$s</string>
+</resources>

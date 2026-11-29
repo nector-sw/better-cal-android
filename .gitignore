@@ -1,0 +1,16 @@
+# Gradle / Android
+.gradle/
+.gradle-home/
+build/
+/app/build/
+local.properties
+.kotlin/
+.idea/
+*.iml
+captures/
+# Signing material never lives in the repo
+*.jks
+*.keystore
+keystore.properties
+# Built APKs
+release/

@@ -1,0 +1,61 @@
+package at.sw.bettercalendarm365.data
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+enum class AccountState { SIGN_IN_NEEDED, SIGNED_IN, ERROR }
+
+@Entity(tableName = "accounts")
+data class Account(
+    @PrimaryKey val key: String,
+    val label: String,
+    val clientId: String,
+    val tenant: String,
+    val upn: String? = null,
+    val displayName: String? = null,
+    val state: AccountState = AccountState.SIGN_IN_NEEDED,
+    val msalId: String? = null,
+    val expiresAt: Long? = null,
+    val lastError: String? = null,
+)
+
+@Entity(tableName = "calendars", primaryKeys = ["accountKey", "id"],
+    foreignKeys = [ForeignKey(entity = Account::class, parentColumns = ["key"],
+        childColumns = ["accountKey"], onDelete = ForeignKey.CASCADE)])
+data class CalendarRow(
+    val accountKey: String,
+    val id: String,
+    val name: String,
+    val color: String?,
+    val canEdit: Boolean,
+    val isDefault: Boolean,
+    val selected: Boolean,
+)
+
+@Dao
+interface CalendarDao {
+    @Query("SELECT * FROM accounts ORDER BY label COLLATE NOCASE, key")
+    fun accounts(): Flow<List<Account>>
+    @Query("SELECT * FROM accounts WHERE `key` = :key")
+    suspend fun account(key: String): Account?
+    @Insert suspend fun insert(row: Account)
+    @Update suspend fun update(row: Account)
+    @Delete suspend fun delete(row: Account)
+
+    @Query("SELECT * FROM calendars WHERE accountKey = :key ORDER BY isDefault DESC, name COLLATE NOCASE, id")
+    fun calendars(key: String): Flow<List<CalendarRow>>
+    @Query("SELECT * FROM calendars WHERE accountKey = :key")
+    suspend fun snapshot(key: String): List<CalendarRow>
+    @Query("DELETE FROM calendars WHERE accountKey = :key")
+    suspend fun clear(key: String)
+    @Insert suspend fun insertCalendars(rows: List<CalendarRow>)
+    @Query("UPDATE calendars SET selected = :selected WHERE accountKey = :key AND id = :id")
+    suspend fun select(key: String, id: String, selected: Boolean)
+    @Query("SELECT EXISTS(SELECT 1 FROM accounts WHERE `key` != :key AND msalId = :id)")
+    suspend fun hasOtherBinding(key: String, id: String): Boolean
+}
+
+@Database(entities = [Account::class, CalendarRow::class], version = 1, exportSchema = true)
+abstract class CalendarDatabase : RoomDatabase() {
+    abstract fun dao(): CalendarDao
+}

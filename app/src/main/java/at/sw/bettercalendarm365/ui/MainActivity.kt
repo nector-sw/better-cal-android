@@ -8,15 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +22,8 @@ import at.sw.bettercalendarm365.*
 import at.sw.bettercalendarm365.core.formatExpiry
 import at.sw.bettercalendarm365.data.Account
 import at.sw.bettercalendarm365.data.CalendarRepository
+import at.sw.bettercalendarm365.data.personAddress
+import at.sw.bettercalendarm365.data.canonicalAddress
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,7 +66,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS }
+private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS, COLUMNS, FREE_BUSY }
 
 @Composable
 internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions,
@@ -75,8 +74,11 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var key by rememberSaveable { mutableStateOf("") }
+    var person by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromPerson by rememberSaveable { mutableStateOf(false) }
     val back = {
-        screen = if (screen == Screen.ADD || screen == Screen.CALENDARS) Screen.ACCOUNTS else Screen.HOME
+        screen = if (screen == Screen.ADD || screen == Screen.CALENDARS) Screen.ACCOUNTS
+            else if (screen == Screen.FREE_BUSY && fromPerson) Screen.CALENDARS else Screen.HOME
     }
     BackHandler(screen != Screen.HOME, onBack = back)
     Surface(Modifier.fillMaxSize()) {
@@ -86,7 +88,10 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
             CalendarHome(repository, accounts, actions.busy,
                 refresh = { actions.run { repository.sync() } },
                 accountsPage = { screen = Screen.ACCOUNTS }, diagnostics = { screen = Screen.DIAGNOSTICS },
-                visible = screen == Screen.HOME)
+                visible = screen == Screen.HOME, columnsPage = { screen = Screen.COLUMNS }, freeBusy = {
+                    key = accounts.firstOrNull { it.msalId != null }?.key.orEmpty()
+                    person = null; fromPerson = false; screen = Screen.FREE_BUSY
+                })
             when (screen) {
                 Screen.HOME -> Unit
                 Screen.ACCOUNTS -> AccountList(accounts, actions.busy, { screen = Screen.ADD }) { action, account ->
@@ -102,7 +107,25 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
                     actions.run { repository.add(input) }
                     screen = Screen.ACCOUNTS
                 }
-                Screen.CALENDARS -> Calendars(repository, actions, key, accounts.find { it.key == key }?.label.orEmpty())
+                Screen.CALENDARS -> accounts.find { it.key == key }?.let { account ->
+                    Calendars(repository, actions, account) { address ->
+                        person = address; fromPerson = true; screen = Screen.FREE_BUSY
+                    }
+                }
+                Screen.COLUMNS -> {
+                    val columns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
+                    val calendars by repository.selectedCalendars.collectAsStateWithLifecycle(emptyList())
+                    ColumnsScreen(columns, calendars, accounts, { id, name, keys, default ->
+                        actions.run { repository.columns.save(id, name, keys, default) }
+                    }, { id, delta -> actions.run { repository.columns.move(id, delta) } },
+                        { id -> actions.run { repository.columns.delete(id) } })
+                }
+                Screen.FREE_BUSY -> {
+                    val signed = accounts.filter { it.msalId != null }
+                    if (signed.size > 1 && !fromPerson) ScrollableAccounts(signed, key) { key = it }
+                    if (signed.any { it.key == key }) FreeBusyScreen(repository, key, initialAddresses = listOfNotNull(person))
+                    else Text(stringResource(R.string.sign_in_needed), Modifier.padding(16.dp))
+                }
                 Screen.DIAGNOSTICS -> Diagnostics(accounts)
             }
         }
@@ -110,19 +133,19 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
 }
 
 @Composable
-private fun Calendars(repository: CalendarRepository, actions: AccountActions, key: String, label: String) {
+private fun Calendars(repository: CalendarRepository, actions: AccountActions, account: Account, freeBusy: (String) -> Unit) {
+    val key = account.key
     val rows by remember(key) { repository.calendars(key) }.collectAsStateWithLifecycle(emptyList())
-    Page(stringResource(R.string.calendars)) {
-        Text(label, style = MaterialTheme.typography.titleMedium)
-        if (rows.isEmpty()) Text(stringResource(R.string.no_calendars))
-        rows.forEach { row ->
-            Row(Modifier.fillMaxWidth().toggleable(row.selected, role = Role.Checkbox,
-                onValueChange = { actions.selectCalendar(repository, key, row.id, it) }).padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(row.selected, null)
-                Spacer(Modifier.width(12.dp))
-                Text(row.name)
-            }
+    var adding by rememberSaveable(key) { mutableStateOf(false) }
+    PeopleCalendars(account.label, rows, { adding = true }, { row, selected ->
+        actions.selectCalendar(repository, key, row.id, selected)
+    }, { freeBusy(it.personAddress) }, { actions.run { repository.removePerson(key, it.id) } })
+    if (adding) {
+        val contacts by remember(key) { repository.contacts(key) }.collectAsStateWithLifecycle(emptyList())
+        AddPersonDialog(contacts, rows.filter { it.isPerson }.map { it.personAddress }.toSet() + canonicalAddress(account.upn.orEmpty()),
+            { adding = false }) { contact ->
+            adding = false
+            actions.run { repository.addPerson(key, contact) }
         }
     }
 }

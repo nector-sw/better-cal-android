@@ -11,8 +11,10 @@
     <string name="start_event">Beginn</string>
     <string name="end_event">Ende</string>
     <string name="end_exclusive">Ende (ausschließlich)</string>
-    <string name="address">E-Mail-Adresse</string>
-    <string name="add_person">Teilnehmer hinzufügen</string>
+    <string name="add_attendees">Teilnehmende hinzufügen</string>
+    <string name="show_free_busy">Frei/Belegt anzeigen</string>
+    <string name="use_free_slot">Zeitraum übernehmen</string>
+    <string name="add_attendee">Teilnehmer hinzufügen</string>
     <string name="teams">Teams-Besprechung</string>
     <string name="show_as">Anzeigen als</string>
     <string name="reminder">Erinnerung</string>
@@ -61,7 +63,6 @@
     <string name="write_error">Anfrage konnte nicht abgeschlossen werden.</string>
     <string name="invalid_dates">Das Ende muss nach dem Beginn liegen.</string>
     <string name="invalid_repeat">Bitte Intervall und Serienende prüfen.</string>
-    <string name="invalid_address">Bitte eine gültige E-Mail-Adresse eingeben.</string>
     <string name="remove_person">%1$s entfernen</string>
     <string name="organizer_unknown">Organisator des Termins</string>
     <string name="check_previous_save">Bitte zuerst den vorherigen Speichervorgang in %1$s prüfen.</string>

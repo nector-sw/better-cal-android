@@ -54,8 +54,8 @@ data class EventDraft(val start: LocalDateTime, val end: LocalDateTime = start.p
 
 fun Event.people(): List<Attendee> = Json.decodeFromString(attendees)
 fun Event.organized() = isOrganizer ?: (responseStatus == "organizer" || organizerAddress.isBlank())
-fun Event.editable(calendar: CalendarRow) = calendar.canEdit && !isCancelled && (organized() || organizerAddress.isBlank())
-fun Event.answerable(calendar: CalendarRow, account: Account) = !organized() && !isCancelled &&
+fun Event.editable(calendar: CalendarRow) = !isFreeBusy && calendar.canEdit && !isCancelled && (organized() || organizerAddress.isBlank())
+fun Event.answerable(calendar: CalendarRow, account: Account) = !isFreeBusy && (!calendar.isPerson || calendar.canEdit) && !organized() && !isCancelled &&
     (if (calendar.ownerAddress.isNullOrBlank()) calendar.isDefault
      else listOfNotNull(account.upn, account.mail).any { it.equals(calendar.ownerAddress, true) })
 fun Event.targetId(series: Boolean) = if (series && type != "seriesMaster") requireNotNull(seriesMasterId) else eventId
@@ -77,23 +77,9 @@ internal fun containsMeetingLink(content: String): Boolean {
     return meetingLink.containsMatchIn(text)
 }
 
-data class ContactSuggestion(val person: Attendee, val searchText: String)
-
-fun rankedContacts(rows: List<EventContacts>): List<ContactSuggestion> {
-    val candidates = rows.flatMap { row ->
-        (listOf(Attendee(row.organizerName, row.organizerAddress, "required", "")) +
-            Json.decodeFromString<List<Attendee>>(row.attendees)).filter { it.address.isNotBlank() }.distinctBy { it.address.lowercase() }
-    }
-    return candidates.groupBy { it.address.lowercase() }.values.sortedWith(compareByDescending<List<Attendee>> { it.size }
-        .thenBy { it.first().address.lowercase() }).map { group ->
-            val person = group.firstOrNull { it.name.isNotBlank() } ?: group.first()
-            ContactSuggestion(person, EventSearch.normalize(person.name + " " + person.address))
-        }
-}
-
-fun suggestions(contacts: List<ContactSuggestion>, query: String): List<Attendee> {
+fun suggestions(contacts: List<Contact>, query: String): List<Contact> {
     val tokens = EventSearch.normalize(query.trim()).split(Regex("\\s+"))
-    return contacts.asSequence().filter { contact -> tokens.all { it in contact.searchText } }.take(10).map { it.person }.toList()
+    return contacts.asSequence().filter { contact -> tokens.all { it in contact.searchText } }.take(10).toList()
 }
 
 private fun Attendee.key() = address.trim().lowercase()

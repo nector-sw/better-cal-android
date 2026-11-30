@@ -89,6 +89,17 @@ class EventDraftTest {
         assertEquals("west@lab.example", suggestions(rankedContacts(rows), "strasse").single().address)
     }
 
+    @Test fun availabilityAndReadOnlyPersonCalendarsHaveNoWriteActions() {
+        val cal = CalendarRow("a", "c", "Team", null, true, true, true)
+        val invite = event.copy(isOrganizer = false, organizerAddress = "host@lab.example")
+        assertTrue(invite.answerable(cal, account))
+        assertFalse(invite.copy(isFreeBusy = true).answerable(cal, account))
+        assertFalse(event.copy(isFreeBusy = true).editable(cal))
+        val person = cal.copy(isPerson = true, canEdit = false)
+        assertFalse(event.editable(person))
+        assertFalse(invite.answerable(person, account))
+    }
+
     @Test fun seriesScopeAndPermissions() {
         val instance = event.copy(seriesMasterId = "master", organizerAddress = "org@lab.example", isOrganizer = false)
         assertEquals("e", instance.targetId(false))

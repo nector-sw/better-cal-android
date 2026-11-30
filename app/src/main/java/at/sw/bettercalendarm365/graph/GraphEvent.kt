@@ -24,7 +24,7 @@ internal fun decodeClaims(header: List<String>): String? {
 private fun JsonObject?.str(key: String) = this?.get(key)?.jsonPrimitive?.contentOrNull
 private fun JsonObject?.obj(key: String) = this?.get(key) as? JsonObject
 
-private fun eventInstant(date: JsonObject): Instant {
+internal fun eventInstant(date: JsonObject): Instant {
     val raw = date.getValue("dateTime").jsonPrimitive.content
     return runCatching { OffsetDateTime.parse(raw).toInstant() }.getOrElse {
         LocalDateTime.parse(raw).atZone(zone(date.str("timeZone"))).toInstant()

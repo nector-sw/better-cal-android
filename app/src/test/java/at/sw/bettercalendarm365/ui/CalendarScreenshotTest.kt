@@ -53,7 +53,7 @@ class CalendarScreenshotTest {
                 val draft = EventDraft(now.toLocalDateTime(), teams = true)
                 EventEditor(if (screen == "new-event") draft else draft.copy(subject = "Projektwerkstatt",
                     people = workshop.event.people()), null, calendar, listOf(Account("lab", "Labor", "", "lab.example")),
-                    listOf(calendar), {}, emptyList(), true, false, null, {}, {})
+                    listOf(calendar), {}, emptyList(), true, false, null, {}, { _, _, _ -> emptyList() }, {})
             }
             "series" -> { EventDetail(workshop, zone) {}; SeriesScope {} }
             "confirmation" -> {

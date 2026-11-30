@@ -43,6 +43,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
 }
 
 @Composable internal fun title(e: Event): String {
+    if (e.isFreeBusy) return stringResource(availabilityLabel(e.showAs))
     val text = e.subject.ifBlank { stringResource(R.string.untitled) }
     return if (e.isCancelled) stringResource(R.string.cancelled_event, text) else text
 }
@@ -121,7 +122,6 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
     val zone = now.zone
     val locale = LocalConfiguration.current.locales[0]
     val fmt = DateTimeFormatter.ofPattern("EEE d", locale)
-    val line = MaterialTheme.colorScheme.outlineVariant
     val hour = 62.dp
     val gutter = 53.dp
     val scroll = rememberScrollState(with(LocalDensity.current) { (hour * 7).roundToPx() })
@@ -144,28 +144,36 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
             repeat(24) { Text("%02d:00".format(Locale.ROOT, it), Modifier.height(hour).padding(start = 2.dp),
                 style = MaterialTheme.typography.labelSmall) }
         }
-        for (day in days) BoxWithConstraints(Modifier.weight(1f).height(hour * 24)) {
-            val width = maxWidth
-            if (create != null) Spacer(Modifier.fillMaxSize().testTag("slots-$day").pointerInput(day, create) {
-                detectTapGestures(onLongPress = { point ->
-                    val slot = (point.y / hour.toPx() * 2).toInt().coerceIn(0, 47)
-                    create(day.atStartOfDay().plusMinutes(slot * 30L))
-                })
-            })
-            Spacer(Modifier.width(1.dp).fillMaxHeight().background(line))
-            repeat(24) { HorizontalDivider(Modifier.offset(y = hour * it), color = line) }
-            for (slot in slots(rows, day, zone)) {
-                val w = width / slot.lanes
-                Chip(slot.entry, Modifier.offset(x = w * slot.lane, y = hour * (slot.start / 60f))
-                    .size(w, maxOf(hour * ((slot.end - slot.start) / 60f), 18.dp)), open, timed = true, showTime = w >= 36.dp, zone = zone)
-            }
-            if (day == now.toLocalDate()) HorizontalDivider(Modifier.offset(y = hour * (now.toLocalTime().toSecondOfDay() / 3600f)),
-                thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
-        }
+        for (day in days) TimedDay(rows, day, now, Modifier.weight(1f), open, create)
     }
 }
 
-@Composable private fun Chip(entry: Entry, modifier: Modifier, open: (Entry) -> Unit, timed: Boolean = false,
+@Composable internal fun TimedDay(rows: List<Entry>, day: LocalDate, now: ZonedDateTime, modifier: Modifier, open: (Entry) -> Unit,
+    create: ((LocalDateTime) -> Unit)? = null) {
+    val hour = 62.dp
+    val zone = now.zone
+    val line = MaterialTheme.colorScheme.outlineVariant
+    BoxWithConstraints(modifier.height(hour * 24)) {
+        val width = maxWidth
+        if (create != null) Spacer(Modifier.fillMaxSize().testTag("slots-$day").pointerInput(day, create) {
+            detectTapGestures(onLongPress = { point ->
+                val slot = (point.y / hour.toPx() * 2).toInt().coerceIn(0, 47)
+                create(day.atStartOfDay().plusMinutes(slot * 30L))
+            })
+        })
+        Spacer(Modifier.width(1.dp).fillMaxHeight().background(line))
+        repeat(24) { HorizontalDivider(Modifier.offset(y = hour * it), color = line) }
+        for (slot in slots(rows, day, zone)) {
+            val w = width / slot.lanes
+            Chip(slot.entry, Modifier.offset(x = w * slot.lane, y = hour * (slot.start / 60f))
+                .size(w, maxOf(hour * ((slot.end - slot.start) / 60f), 18.dp)), open, timed = true, showTime = w >= 36.dp, zone = zone)
+        }
+        if (day == now.toLocalDate()) HorizontalDivider(Modifier.offset(y = hour * (now.toLocalTime().toSecondOfDay() / 3600f)),
+            thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable internal fun Chip(entry: Entry, modifier: Modifier, open: (Entry) -> Unit, timed: Boolean = false,
     showTime: Boolean = true, zone: ZoneId = ZoneId.systemDefault()) {
     val color = tint(entry.color)
     Row(modifier.padding(1.dp).clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = .22f))

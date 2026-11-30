@@ -142,13 +142,54 @@ class EditorInteractionTest {
         assertEquals("""{"sendResponse":false}""", writes.single().body.toString())
     }
 
+    @Test fun holdingSecondDayColumnOpensItsEditableCalendar() {
+        home()
+        runBlocking {
+            db.dao().insertCalendars(listOf(cal.copy(id = "room", name = "Room", isDefault = false)))
+            db.columns().save(0, "First", setOf("a" to "c"), "Column")
+            db.columns().save(null, "Second", setOf("a" to "room"), "Column")
+        }
+        compose.onNodeWithText("Day").performClick()
+        val slots = hasTestTag("slots-${LocalDate.now()}")
+        compose.waitUntilNodeCount(slots, 2, 5000)
+        compose.onAllNodes(slots)[1].performTouchInput { longClick(androidx.compose.ui.geometry.Offset(centerX, 40f)) }
+        compose.waitUntilExactlyOneExists(hasText("Lab · Room"), 5000)
+        compose.onNodeWithText("07:30").assertExists()
+    }
+
+    @Test fun editorUsesAttendeesAndAppliesSuggestedTimeToDraft() {
+        val day = LocalDate.now().plusDays(1)
+        val start = day.atTime(15, 0)
+        val address = "desk@lab.example"
+        val zone = ZoneId.systemDefault()
+        var saved: EventDraft? = null
+        compose.setContent {
+            EventEditor(EventDraft(start, subject = "Plan"), null, cal, listOf(account), listOf(cal), {}, emptyList(),
+                true, false, null, {}, { key, addresses, date ->
+                    assertEquals(cal.accountKey, key)
+                    assertEquals(listOf(address), addresses)
+                    assertEquals(day, date)
+                    listOf(PersonSchedule(account.upn!!, emptyList()), PersonSchedule(address, listOf(
+                        BusyBlock(day.atTime(7, 0).atZone(zone).toInstant(), day.atTime(10, 30).atZone(zone).toInstant(), "busy"))))
+                }) { saved = it }
+        }
+        compose.onNodeWithText("Add attendees").performScrollTo().performTextInput(address)
+        compose.onNodeWithText("Add attendee").performScrollTo().performClick()
+        compose.onNodeWithText("Show free/busy").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasText("Use this slot"), 5000)
+        compose.onNodeWithText("Use this slot").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(day.atTime(10, 30), saved?.start)
+        assertEquals(day.atTime(11, 30), saved?.end)
+    }
+
     @Test fun holdingEmptySlotPrefillsHalfHour() {
         val day = LocalDate.of(2026, 5, 12)
         var start by androidx.compose.runtime.mutableStateOf<LocalDateTime?>(null)
         compose.setContent {
             val value = start
             if (value == null) TimeGrid(emptyList(), day, 1, day.atStartOfDay(ZoneOffset.UTC), {}, { start = it })
-            else EventEditor(EventDraft(value), null, cal, listOf(account), listOf(cal), {}, emptyList(), true, false, null, {}, {})
+            else EventEditor(EventDraft(value), null, cal, listOf(account), listOf(cal), {}, emptyList(), true, false, null, {}, { _, _, _ -> emptyList() }, {})
         }
         compose.onNodeWithTag("slots-$day").performTouchInput {
             // Coordinates are relative to the day column, whose visible bounds are clipped by scrolling.

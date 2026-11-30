@@ -91,8 +91,9 @@ import java.time.*
 }
 
 @Composable internal fun EventEditor(initial: EventDraft, original: Event?, calendar: CalendarRow?, accounts: List<Account>,
-    targets: List<CalendarRow>, select: (CalendarRow) -> Unit, contacts: List<ContactSuggestion>, online: Boolean, busy: Boolean,
-    error: String?, back: () -> Unit, save: (EventDraft) -> Unit) {
+    targets: List<CalendarRow>, select: (CalendarRow) -> Unit, contacts: List<Contact>, online: Boolean, busy: Boolean,
+    error: String?, back: () -> Unit, freeBusy: suspend (String, List<String>, LocalDate) -> List<PersonSchedule>,
+    save: (EventDraft) -> Unit) {
     var draft by rememberSaveable(initial) { mutableStateOf(initial) }
     var address by rememberSaveable { mutableStateOf("") }
     var categories by rememberSaveable { mutableStateOf(initial.categories.joinToString("; ")) }
@@ -149,13 +150,26 @@ import java.time.*
             val validAddress = android.util.Patterns.EMAIL_ADDRESS.matcher(address.trim()).matches()
             fun addTyped() { if (validAddress) add(Attendee("", address.trim(), "required", "")) }
             OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text(stringResource(R.string.address)) },
+                label = { Text(stringResource(R.string.add_attendees)) }, placeholder = { Text(stringResource(R.string.address)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { addTyped() }))
             if (address.isNotBlank()) {
-                TextButton(::addTyped, enabled = validAddress) { Text(stringResource(R.string.add_person)) }
+                TextButton(::addTyped, enabled = validAddress) { Text(stringResource(R.string.add_attendee)) }
                 for (p in remember(contacts, address) { suggestions(contacts, address) }) {
-                    TextButton({ add(p) }) { Text(listOf(p.name, p.address).filter(String::isNotBlank).joinToString(" · ")) }
+                    TextButton({ add(Attendee(p.name, p.address, "required", "")) }) { Text(listOf(p.name, p.address).filter(String::isNotBlank).joinToString(" · ")) }
+                }
+            }
+            var checking by rememberSaveable { mutableStateOf(false) }
+            OutlinedButton({ checking = true }, enabled = calendar != null && online && validTime && address.isBlank()) {
+                Text(stringResource(R.string.show_free_busy))
+            }
+            if (checking && calendar != null) {
+                val duration = if (draft.allDay) 30 else Duration.between(draft.start, draft.end).toMinutes()
+                    .coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+                EditorAvailability(calendar.accountKey, draft.people.map { it.address }, draft.start.toLocalDate(), duration,
+                    freeBusy, { checking = false }) { start, end ->
+                    draft = draft.copy(start = start, end = end, allDay = false)
+                    checking = false
                 }
             }
             Field(R.string.location, draft.location) { draft = draft.copy(location = it) }

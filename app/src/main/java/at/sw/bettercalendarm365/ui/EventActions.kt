@@ -92,12 +92,12 @@ internal fun replyLabel(reply: Reply) = when (reply) {
 }
 
 @Composable internal fun EditorRoute(repository: CalendarRepository, start: LocalDateTime, original: Event?, online: Boolean,
-    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null) {
+    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null, preferredCalendar: Pair<String, String>? = null) {
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
     val targets by repository.writableCalendars.collectAsStateWithLifecycle(emptyList())
     val state = writeState()
     val prefs = state.prefs
-    var chosen by rememberSaveable { mutableStateOf<Pair<String?, String?>>(original?.let { it.accountId to it.calendarId } ?:
+    var chosen by rememberSaveable { mutableStateOf<Pair<String?, String?>>(original?.let { it.accountId to it.calendarId } ?: preferredCalendar ?:
         (prefs.getString("account", null) to prefs.getString("calendar", null))) }
     var recovered by rememberSaveable { mutableStateOf<Event?>(null) }
     var remaining by rememberSaveable { mutableStateOf<EventDraft?>(null) }
@@ -114,7 +114,7 @@ internal fun replyLabel(reply: Reply) = when (reply) {
     val initial = rememberSaveable(original, start, zone) { original?.let { EventDraft.from(it, zone) } ?: EventDraft(start) }
     BackHandler { if (!state.busy) back() }
     EventEditor(remaining ?: initial, baseline, calendar, accounts, targets, { chosen = it.accountKey to it.id }, contacts,
-        online, state.busy, state.error, back) { draft ->
+        online, state.busy, state.error, back, repository::freeBusy) { draft ->
         if (calendar != null) state.run {
             val success = try {
                 repository.writeEvent(calendar, baseline?.eventId, { account, latest -> draft.write(zone, account, baseline, latest) },

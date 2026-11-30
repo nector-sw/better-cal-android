@@ -31,13 +31,29 @@ class MigrationTest {
         }
     }
 
+    @Test fun editingDatabaseGainsPeopleColumnsWithoutChangingEventMetadata() {
+        val name = "v3-upgrade"
+        helper.createDatabase(name, 3).use { db ->
+            db.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
+            db.execSQL("INSERT INTO calendars(accountKey,id,name,canEdit,isDefault,selected,ownerAddress) VALUES ('a','c','Team',1,1,1,'owner@lab.example')")
+            db.execSQL("""INSERT INTO events VALUES ('a','c','e',1,2,'Plan',NULL,NULL,0,NULL,NULL,'','','','[]','','','',0,0,NULL,NULL,'[]','',NULL,NULL,'','',1,15,NULL,1)""")
+        }
+        helper.runMigrationsAndValidate(name, 4, true, MIGRATION_3_4).use { db ->
+            db.query("SELECT ownerAddress,selected,isPerson,isFreeBusy,reminder,hasMeetingLink FROM calendars JOIN events ON calendarId=id").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("owner@lab.example", it.getString(0))
+                assertEquals(listOf(1, 0, 0, 15, 1), (1..5).map(it::getInt))
+            }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {
             it.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
             it.execSQL("INSERT INTO calendars VALUES ('a','c','Team',NULL,0,1,1)")
         }
-        helper.runMigrationsAndValidate(name, 2, true, MIGRATION_1_2).use { db ->
+        helper.runMigrationsAndValidate(name, 4, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).use { db ->
             db.query("SELECT selected, pendingClaims, groupId FROM calendars JOIN accounts ON key=accountKey").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))

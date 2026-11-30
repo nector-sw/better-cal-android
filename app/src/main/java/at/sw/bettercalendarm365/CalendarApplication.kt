@@ -7,6 +7,8 @@ import androidx.room.Room
 import at.sw.bettercalendarm365.data.availabilityLabel
 import at.sw.bettercalendarm365.data.MIGRATION_3_4
 import at.sw.bettercalendarm365.data.MIGRATION_2_3
+import at.sw.bettercalendarm365.data.MIGRATION_4_5
+import at.sw.bettercalendarm365.reminders.refreshCalendarSurfaces
 import at.sw.bettercalendarm365.data.MIGRATION_1_2
 import at.sw.bettercalendarm365.auth.MsalAccounts
 import at.sw.bettercalendarm365.data.CalendarDatabase
@@ -21,11 +23,21 @@ internal fun ConnectivityManager.calendarOnline(): Boolean {
 
 open class CalendarApplication : Application() {
     val auth by lazy { MsalAccounts(this) }
+    val db by lazy {
+        Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db")
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+    }
     open val repository: CalendarRepository by lazy {
-        val db = Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
-        CalendarRepository(db, auth, GraphClient(statusLabel = { getString(availabilityLabel(it)) }), online = {
-            getSystemService(ConnectivityManager::class.java).calendarOnline()
-        })
+        CalendarRepository(db, auth, GraphClient(statusLabel = { getString(availabilityLabel(it)) }),
+            onCalendarsChanged = {
+                try {
+                    refreshCalendarSurfaces(this)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // Room already contains the confirmed Graph mutation. The next sync retries the surfaces.
+                    android.util.Log.w("Calendar", "Could not refresh reminders or widget")
+                }
+            }, online = { getSystemService(ConnectivityManager::class.java).calendarOnline() })
     }
 }

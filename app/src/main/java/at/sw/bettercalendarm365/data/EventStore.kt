@@ -90,9 +90,23 @@ private const val OVERLAP = """
  OR (NOT isAllDay AND startUtcMillis < :end AND
  (endUtcMillis > :start OR (startUtcMillis = endUtcMillis AND startUtcMillis >= :start))))
 """
-private const val ENTRIES = """SELECT e.*, c.name AS calendarName, c.color, a.label AS accountLabel
- FROM events e JOIN calendars c ON c.accountKey=e.accountId AND c.id=e.calendarId
+private const val SELECTED = """ FROM events e JOIN calendars c ON c.accountKey=e.accountId AND c.id=e.calendarId
  JOIN accounts a ON a.key=e.accountId WHERE c.selected AND """
+
+private const val ENTRIES = "SELECT e.*, c.name AS calendarName, c.color, a.label AS accountLabel" + SELECTED
+private const val SIGNED_IN = "a.state != 'SIGN_IN_NEEDED' AND a.msalId IS NOT NULL AND "
+private const val ACTIVE = ENTRIES + SIGNED_IN
+
+data class ReminderRow(
+    val accountId: String, val calendarId: String, val eventId: String,
+    val startUtcMillis: Long, val endUtcMillis: Long, val reminder: Int,
+    val isAllDay: Boolean, val allDayStartDate: String?, val allDayEndDate: String?,
+    val subject: String, val location: String, val joinUrl: String?, val calendarName: String,
+) {
+    fun entry() = Entry(Event(accountId, calendarId, eventId, startUtcMillis, endUtcMillis,
+        subject = subject, location = location, joinUrl = joinUrl, reminder = reminder,
+        isAllDay = isAllDay, allDayStartDate = allDayStartDate, allDayEndDate = allDayEndDate), calendarName, null, "")
+}
 
 data class EventContacts(val organizerName: String, val organizerAddress: String, val attendees: String)
 
@@ -102,6 +116,27 @@ interface EventDao {
     fun contacts(account: String): Flow<List<EventContacts>>
     @Query("DELETE FROM events WHERE accountId=:key AND calendarId=:calendar AND (eventId=:id OR seriesMasterId=:id)")
     suspend fun removeEvent(key: String, calendar: String, id: String)
+
+    @Query("SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay, " +
+        "allDayStartDate, allDayEndDate, subject, location, joinUrl, c.name AS calendarName" + SELECTED + SIGNED_IN +
+        "NOT c.isPerson AND NOT e.isFreeBusy AND (c.canEdit OR (NOT c.hasExternalOwner AND " +
+        "(c.isDefault OR trim(coalesce(c.ownerAddress,'')) != ''))) AND reminder >= 0 AND " +
+        "NOT isCancelled AND responseStatus != 'declined' AND " +
+        "((isAllDay AND allDayEndDate > :today AND allDayStartDate <= date((:horizon + reminder * 60000) / 1000, " +
+        "'unixepoch', 'localtime')) OR (NOT isAllDay AND " +
+        "(endUtcMillis > :now OR (startUtcMillis = endUtcMillis AND reminder = 0 AND startUtcMillis >= :graceStart)) " +
+        "AND startUtcMillis - reminder * 60000 <= :horizon))")
+    suspend fun reminders(today: String, now: Long, horizon: Long, graceStart: Long): List<ReminderRow>
+
+    @Query(ACTIVE + "e.accountId=:account AND e.calendarId=:calendar AND e.eventId=:event")
+    fun detail(account: String, calendar: String, event: String): Flow<Entry?>
+
+    // The widget uses the device zone. Limit before materializing event bodies and attendees.
+    @Query(ACTIVE + "NOT e.isFreeBusy AND " + OVERLAP + " ORDER BY max(:first, CASE WHEN isAllDay THEN allDayStartDate ELSE " +
+        "date(startUtcMillis / 1000.0, 'unixepoch', 'localtime') END), isAllDay DESC, startUtcMillis, subject, " +
+        "accountId, calendarId, eventId LIMIT :limit")
+    fun agenda(first: String, until: String, start: Long, end: Long, limit: Int): Flow<List<Entry>>
+
     @Upsert suspend fun put(rows: List<Event>)
     @Upsert suspend fun save(state: SyncState)
     @Query("SELECT * FROM sync_state") fun states(): Flow<List<SyncState>>

@@ -149,6 +149,38 @@ class CalendarRepositoryTest {
         assertEquals(two, repo.accounts.first().single().key)
     }
 
+    @Test fun remindersRequireOwnOrWritableCalendarsAndExcludePeopleAndAvailability() = runBlocking {
+        val key = add("Team")
+        remote = listOf(GraphCalendar("own", "Own", owner = Owner(address = "TEST@lab.example")),
+            GraphCalendar("shared", "Shared", owner = Owner(address = "other@lab.example")),
+            GraphCalendar("unknown", "Unknown"),
+            GraphCalendar("delegate", "Delegate", canEdit = true, owner = Owner(address = "other@lab.example")))
+        signIn(key)
+        for (calendar in remote) {
+            repo.select(key, calendar.id, true)
+            db.events().put(listOf(Event(key, calendar.id, "reminder", now.toEpochMilli(), now.plusSeconds(60).toEpochMilli(),
+                reminder = 0)))
+        }
+        repo.addPerson(key, Contact("desk@lab.example"))
+        db.events().put(listOf(Event(key, "person:desk@lab.example", "person", clock.millis(), clock.millis()+1, reminder = 0),
+            Event(key, "own", "busy", clock.millis(), clock.millis()+1, reminder = 0, isFreeBusy = true)))
+        val rows = db.events().reminders(LocalDate.now(clock).toString(), clock.millis(), clock.millis() + 60_000, clock.millis() - 900_000)
+        assertEquals(listOf("delegate", "own"), rows.map { it.calendarId }.sorted())
+    }
+
+    @Test fun allDayPlanningLimitsDatesByTheDeadlineIncludingLongOffsets() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val today = LocalDate.now(clock)
+        fun allDay(id: String, days: Long, offset: Int) = Event(key, "one", id, 0, 0, isAllDay = true,
+            allDayStartDate = today.plusDays(days).toString(), allDayEndDate = today.plusDays(days + 1).toString(),
+            reminder = offset)
+        db.events().put(listOf(allDay("tomorrow", 1, 0), allDay("later", 4, 0), allDay("early", 4, 3 * 1440)))
+        val rows = db.events().reminders(today.toString(), clock.millis(), clock.millis() + 2 * 86_400_000,
+            clock.millis() - 900_000)
+        assertEquals(setOf("early", "tomorrow"), rows.map { it.eventId }.toSet())
+    }
+
     @Test fun failedSyncKeepsSnapshotAndSignOutKeepsLoginHint() = runBlocking {
         val key = add("Test")
         assertEquals(AccountState.SIGN_IN_NEEDED, db.dao().account(key)?.state)
@@ -240,13 +272,36 @@ class CalendarRepositoryTest {
     }
 
     @Test fun removeDeletesTheRowIfConfigCleanupFails() = runBlocking {
-        val key = add("One")
-        signIn(key)
+        val app = RuntimeEnvironment.getApplication() as at.sw.bettercalendarm365.CalendarApplication
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)!!
+        val alarms = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AlarmManager::class.java)!!)
+        org.robolectric.Shadows.shadowOf(manager).setNotificationsEnabled(true)
+        val key = "removed"
+        val calendar = CalendarRow(key, "c", "Team", null, true, true, true)
+        app.db.dao().insert(Account(key, "Team", "", "lab.example", state = AccountState.SIGNED_IN, msalId = "fixture"))
+        app.db.dao().insertCalendars(listOf(calendar))
+        val start = System.currentTimeMillis() + 60_000
+        val event = Event(key, "c", "now", start, start + 600_000, reminder = 2)
+        app.db.events().put(listOf(event, event.copy(eventId = "later", reminder = 0)))
+        var invalidations = 0
+        val repository = CalendarRepository(app.db, auth, GraphClient(), onCalendarsChanged = {
+            at.sw.bettercalendarm365.reminders.refreshCalendarSurfaces(app)
+            invalidations++
+        })
+        fun reminderAlarms() = alarms.scheduledAlarms.count {
+            org.robolectric.Shadows.shadowOf(it.operation).savedIntent.action == at.sw.bettercalendarm365.reminders.FIRE
+        }
+        at.sw.bettercalendarm365.reminders.reconcileReminders(app)
+        assertEquals(1, manager.activeNotifications.size)
+        assertEquals(1, reminderAlarms())
         failForget = true
-        repo.remove(key)
+        repository.remove(key)
+        assertEquals(1, invalidations)
         assertEquals(listOf(key), forgotten)
-        assertNull(db.dao().account(key))
-        assertTrue(repo.calendars(key).first().isEmpty())
+        assertNull(app.db.dao().account(key))
+        assertTrue(repository.calendars(key).first().isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(0, reminderAlarms())
     }
 
     @Test fun exportedCurrentSchemaMatchesTheDatabaseRoomCreates() {

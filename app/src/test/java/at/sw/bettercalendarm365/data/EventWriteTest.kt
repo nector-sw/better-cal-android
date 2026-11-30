@@ -28,6 +28,7 @@ class EventWriteTest {
     private val server = MockWebServer()
     private lateinit var repo: CalendarRepository
     private lateinit var graph: GraphClient
+    private var surfaceUpdates = 0
     private var online = true
     private val auth = object : AccountAuth by app.auth {
         override suspend fun silent(account: Account, forceRefresh: Boolean) = Access("fixture", 1)
@@ -45,7 +46,7 @@ class EventWriteTest {
     @Before fun setup() = runBlocking {
         server.start()
         graph = GraphClient(server.url("/"))
-        repo = CalendarRepository(db, auth, graph, clock) { online }
+        repo = CalendarRepository(db, auth, graph, clock, onCalendarsChanged = { surfaceUpdates++ }) { online }
         db.dao().insert(account)
         db.dao().insertCalendars(listOf(calendar, calendar.copy(id = "read", canEdit = false)))
     }
@@ -103,6 +104,7 @@ class EventWriteTest {
         server.takeRequest()
         val delete = server.takeRequest()
         assertEquals("DELETE", delete.method)
+        assertEquals(3 + Reply.entries.size, surfaceUpdates)
         assertEquals("$url/e%2Ff", delete.url.encodedPath)
         assertTrue(cached().isEmpty())
     }

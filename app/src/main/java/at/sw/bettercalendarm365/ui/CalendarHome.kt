@@ -29,7 +29,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@Composable private fun connected(): Boolean {
+@Composable internal fun connected(): Boolean {
     val manager = LocalContext.current.getSystemService(ConnectivityManager::class.java)!!
     val value by produceState(manager.calendarOnline(), manager) {
         val callback = object : ConnectivityManager.NetworkCallback() {

@@ -28,4 +28,16 @@
     <string name="diag_upn">UPN · %1$s</string>
     <string name="diag_expiry">Token gültig bis · %1$s</string>
     <string name="diag_error">Letzter Fehler · %1$s</string>
+  <string name="reminders">Erinnerungen</string>
+  <string name="show_reminders">Erinnerungen anzeigen</string>
+  <string name="reminder_in">in %1$d Min</string>
+  <string name="join_teams">Teams beitreten</string>
+  <string name="snooze">Schlummern (5 Min)</string>
+  <string name="dismiss_reminder">Verwerfen</string>
+  <string name="notifications_blocked">Erinnerungsbenachrichtigungen sind blockiert.</string>
+  <string name="alarms_blocked">Exakte Alarme sind nicht verfügbar. Erinnerungen können verspätet eintreffen.</string>
+  <string name="notification_settings">Benachrichtigungseinstellungen</string>
+  <string name="alarm_settings">Alarmeinstellungen</string>
+  <string name="tomorrow">Morgen</string>
+  <string name="widget_empty">Keine Termine</string>
 </resources>

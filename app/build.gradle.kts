@@ -11,7 +11,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
-val appVersion = "0.3.0"
+val appVersion = "0.5.0"
 val signatureHash = providers.gradleProperty("msalSignatureHash").get()
 val credentialsFile = rootProject.file(providers.gradleProperty("bettercalendarKeystoreProperties")
     .orElse("${System.getProperty("user.home")}/.config/bettercalendarm365/keystore.properties").get())
@@ -27,7 +27,7 @@ android {
         applicationId = "at.sw.bettercalendarm365"
         minSdk = 35
         targetSdk = 37
-        versionCode = 3
+        versionCode = 5
         versionName = appVersion
         manifestPlaceholders["msalPath"] = "/$signatureHash"
         buildConfigField("String", "MSAL_SIGNATURE_HASH", "\"$signatureHash\"")
@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.json)
     implementation(libs.coroutines)
     implementation(libs.work)
+    implementation(libs.glance)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.work.testing)

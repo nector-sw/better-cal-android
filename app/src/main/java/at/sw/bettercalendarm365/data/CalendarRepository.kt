@@ -29,6 +29,7 @@ class CalendarRepository(
     private val auth: AccountAuth,
     private val graph: CalendarService,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val onCalendarsChanged: suspend () -> Unit = {},
     private val online: () -> Boolean = { true },
 ) {
     private val dao = db.dao()
@@ -97,6 +98,7 @@ class CalendarRepository(
 
     val selectedCalendars = dao.selectedCalendars()
     val states = db.events().states()
+    fun detail(account: String, calendar: String, event: String) = db.events().detail(account, calendar, event)
     fun entries(window: DateWindow) = db.events().entries(window)
     fun search(query: String, body: Boolean, window: DateWindow, now: Instant) =
         db.events().search(query, body, window, now)
@@ -158,6 +160,7 @@ class CalendarRepository(
                 if (requiresUi(failure) || failure is MsalException) {
                     dao.update(account.copy(state = if (requiresUi(failure)) AccountState.SIGN_IN_NEEDED else AccountState.ERROR,
                         lastError = errorCode(failure), pendingClaims = (failure as? ClaimsRequired)?.claims ?: account.pendingClaims))
+                    onCalendarsChanged()
                     throw IOException(errorCode(failure))
                 }
                 throw failure
@@ -183,6 +186,7 @@ class CalendarRepository(
             else target.canEdit && current?.editable(target) != false)
         if (write.method == "PATCH" && write.body?.isEmpty() == true) {
             db.events().put(listOfNotNull(current?.takeUnless { it.type == "seriesMaster" }?.forCache()))
+            onCalendarsChanged()
             return@eventOperation true
         }
         val transaction = write.body?.get("transactionId")?.jsonPrimitive?.content
@@ -260,6 +264,7 @@ class CalendarRepository(
             // can still include old occurrences.
             if (series && (write.method == "DELETE" || write.reply == Reply.Decline))
                 events.removeEvent(target.accountKey, target.id, requireNotNull(id))
+            onCalendarsChanged()
         }
     }
 
@@ -284,9 +289,12 @@ class CalendarRepository(
         val (me, calendars) = session.read { graph.me(it) to graph.calendars(it) }
         val selected = db.withTransaction {
             val previous = dao.snapshot(account.key).associateBy { it.id }
+            val ownAddresses = listOfNotNull(me.mail, me.userPrincipalName, account.upn)
             val rows = calendars.distinctBy { it.id }.map {
+                val owner = it.owner?.address?.trim().orEmpty()
                 CalendarRow(account.key, it.id, it.name, it.hexColor?.takeIf(String::isNotBlank) ?: it.color, it.canEdit,
-                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId, it.owner?.address)
+                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId,
+                    ownerAddress = owner.takeIf(String::isNotEmpty), hasExternalOwner = owner.isNotEmpty() && ownAddresses.none { address -> owner.equals(address, true) })
             }
             val ids = rows.mapTo(mutableSetOf()) { it.id }
             dao.deleteCalendars(previous.values.filter { it.id !in ids && !it.isPerson })
@@ -408,7 +416,7 @@ class CalendarRepository(
             } catch (_: SignInCancelled) {
                 return
             } catch (failure: Exception) {
-                val current = dao.account(key) ?: return
+                val current = dao.account(key) ?: return@withLock
                 val needed = requiresUi(failure)
                 val code = errorCode(failure)
                 dao.update(current.copy(state = if (needed) AccountState.SIGN_IN_NEEDED else AccountState.ERROR,
@@ -420,6 +428,7 @@ class CalendarRepository(
                     }))
             }
         }
+        onCalendarsChanged()
     }
 
     private fun requiresUi(failure: Exception) = failure is ClaimsRequired || failure is MsalUiRequiredException || failure is SignInNeeded ||

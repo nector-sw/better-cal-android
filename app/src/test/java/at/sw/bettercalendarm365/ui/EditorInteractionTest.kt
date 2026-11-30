@@ -27,7 +27,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w393dp-h800dp-mdpi")
 class EditorInteractionTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
     private val app = RuntimeEnvironment.getApplication() as CalendarApplication
     private val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()
     private val account = Account("a", "Lab", "", "lab.example", upn = "owner@lab.example")
@@ -64,7 +64,10 @@ class EditorInteractionTest {
         compose.setContent { CalendarHome(repository, listOf(account), false, {}, {}, {}) }
         compose.waitUntilExactlyOneExists(hasText("Workshop"), 5000)
     }
-    @After fun close() = db.close()
+    // Dispose the Compose rule and its Room collectors before closing the database.
+    @get:Rule(order = 0) val databaseLifetime = object : org.junit.rules.ExternalResource() {
+        override fun after() = db.close()
+    }
 
     @Test fun fabSavesConfirmedDraftAndFailureKeepsText() {
         home()

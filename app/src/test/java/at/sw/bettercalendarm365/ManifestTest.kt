@@ -16,9 +16,17 @@ class ManifestTest {
         val android = "http://schemas.android.com/apk/res/android"
         val permissions = manifest.elements("uses-permission").map { it.getAttributeNS(android, "name") }.toSet()
         assertEquals(setOf("android.permission.NFC", "android.permission.INTERNET",
+            "android.permission.POST_NOTIFICATIONS", "android.permission.USE_EXACT_ALARM",
             "android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK",
             "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.FOREGROUND_SERVICE"), permissions)
         val application = manifest.elements("application").single()
+        val receivers = application.elements("receiver").associateBy { it.getAttributeNS(android, "name") }
+        val reminder = receivers.getValue("at.sw.bettercalendarm365.reminders.ReminderReceiver")
+        assertEquals("false", reminder.getAttributeNS(android, "exported"))
+        assertEquals(setOf("BOOT_COMPLETED", "TIME_SET", "TIMEZONE_CHANGED", "MY_PACKAGE_REPLACED"),
+            reminder.elements("action").map { it.getAttributeNS(android, "name").substringAfterLast('.') }.toSet())
+        val widget = receivers.getValue("at.sw.bettercalendarm365.widget.AgendaWidgetReceiver")
+        assertEquals("android.appwidget.action.APPWIDGET_UPDATE", widget.elements("action").single().getAttributeNS(android, "name"))
         assertEquals("false", application.getAttributeNS(android, "allowBackup"))
         val resource = application.getAttributeNS(android, "dataExtractionRules")
         assertEquals("@xml/data_extraction_rules", resource)

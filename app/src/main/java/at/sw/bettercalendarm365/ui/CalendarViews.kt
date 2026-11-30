@@ -30,16 +30,17 @@ internal val hourFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = FormatStyle.MEDIUM): String =
     DateTimeFormatter.ofLocalizedDate(style).withLocale(locale).format(day)
 
-@Composable internal fun tint(value: String?): Color {
-    val fallback = MaterialTheme.colorScheme.primary
+@Composable internal fun tint(value: String?): Color = calendarTint(value) ?: MaterialTheme.colorScheme.primary
+
+internal fun calendarTint(value: String?): Color? {
     val rgb = when (value?.lowercase(Locale.ROOT)) {
         "lightblue" -> "#4296cd"; "lightgreen" -> "#45a575"; "lightorange" -> "#dc8848"
         "lightgray" -> "#909aa7"; "lightyellow" -> "#cab14c"; "lightteal" -> "#38a7aa"
         "lightpink" -> "#cf79aa"; "lightbrown" -> "#aa805e"; "lightred" -> "#d56f6f"
-        "maxcolor", "auto", null -> return fallback
+        "maxcolor", "auto", null -> return null
         else -> value
     }
-    return runCatching { Color(android.graphics.Color.parseColor(rgb)) }.getOrDefault(fallback)
+    return runCatching { Color(android.graphics.Color.parseColor(rgb)) }.getOrNull()
 }
 
 @Composable internal fun title(e: Event): String {

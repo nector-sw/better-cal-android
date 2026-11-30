@@ -35,6 +35,9 @@ room = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 work = { module = "androidx.work:work-runtime", version.ref = "work" }
+work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 glance = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 msal = { module = "com.microsoft.identity.client:msal", version.ref = "msal" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }

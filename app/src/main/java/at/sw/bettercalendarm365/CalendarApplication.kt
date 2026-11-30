@@ -2,15 +2,16 @@ package at.sw.bettercalendarm365
 
 import android.app.Application
 import androidx.room.Room
+import at.sw.bettercalendarm365.data.MIGRATION_1_2
 import at.sw.bettercalendarm365.auth.MsalAccounts
 import at.sw.bettercalendarm365.data.CalendarDatabase
 import at.sw.bettercalendarm365.data.CalendarRepository
 import at.sw.bettercalendarm365.graph.GraphClient
 
-class CalendarApplication : Application() {
+open class CalendarApplication : Application() {
     val auth by lazy { MsalAccounts(this) }
-    val repository by lazy {
-        val db = Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db").build()
+    open val repository: CalendarRepository by lazy {
+        val db = Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db").addMigrations(MIGRATION_1_2).build()
         CalendarRepository(db, auth, GraphClient())
     }
 }

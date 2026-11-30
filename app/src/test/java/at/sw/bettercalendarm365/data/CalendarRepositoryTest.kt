@@ -6,6 +6,7 @@ import at.sw.bettercalendarm365.core.AccountInput
 import at.sw.bettercalendarm365.graph.*
 import com.microsoft.identity.client.AuthenticationCallback
 import com.microsoft.identity.client.exception.MsalUiRequiredException
+import java.time.*
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -40,6 +41,18 @@ class CalendarRepositoryTest {
     private var failSignOut = false
     private var failForget = false
     private var needsUi = false
+    private var now = Instant.parse("2026-05-12T10:00:00Z")
+    private val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = Clock.fixed(now, zone)
+        override fun instant(): Instant = now
+    }
+    private var eventIds = listOf("a", "b")
+    private val windows = mutableListOf<Pair<String, DateWindow>>()
+    private var failingCalendar: String? = null
+    private var failFull = false
+    private var calendarChallenge: String? = null
+    private val claimsReceived = mutableListOf<String?>()
     private var failGraph = false
     private var remote = listOf(GraphCalendar("one", "Default", isDefaultCalendar = true), GraphCalendar("two", "Team"))
 
@@ -49,6 +62,7 @@ class CalendarRepositoryTest {
         auth = object : AccountAuth {
             override suspend fun silent(account: Account, forceRefresh: Boolean): Access {
                 tokens.add(forceRefresh)
+                claimsReceived.add(account.pendingClaims)
                 if (needsUi || (forceRefresh && "ui" in rejected)) throw MsalUiRequiredException("no_tokens_found", "fixture")
                 return Access(if (forceRefresh) "fresh" else "cached", 12345L)
             }
@@ -62,6 +76,14 @@ class CalendarRepositoryTest {
             }
         }
         repo = CalendarRepository(db, auth, object : CalendarService {
+            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean): List<Event> {
+                windows.add(calendar.id to window)
+                if (token == "cached") calendarChallenge?.let { throw GraphFailure(401, it) }
+                if (token == "fresh" && "bare" in rejected) throw GraphFailure(401)
+                if (failFull && window == DateWindow.full(LocalDate.now(clock), clock.zone)) throw IOException()
+                if (calendar.id == failingCalendar) throw IOException()
+                return eventIds.map { Event(calendar.accountKey, calendar.id, it, now.toEpochMilli(), now.plusSeconds(3600).toEpochMilli(), searchText = "test") }.filter(include)
+            }
             override suspend fun me(token: String): GraphUser {
                 requests.add("me/$token")
                 return GraphUser("profile", "test@lab.example", "Test")
@@ -72,7 +94,7 @@ class CalendarRepositoryTest {
                 if (failGraph) throw IOException("private response detail")
                 return remote
             }
-        })
+        }, clock)
     }
 
     @After fun close() = db.close()
@@ -145,12 +167,17 @@ class CalendarRepositoryTest {
             enqueueListing(MockResponse.Builder().body("""{"value":[{"id":"group-only","name":"Team"}]}""").build())
             signIn(key)
             assertFalse(repo.calendars(key).first().single().selected)
+            server.enqueue(MockResponse.Builder().body("""{"value":[]}""").build())
             repo.select(key, "group-only", true)
             enqueueListing(MockResponse.Builder().body("""{"value":[{"id":"group-only","name":"Renamed"}]}""").build())
+            server.enqueue(MockResponse.Builder().body("""{"value":[]}""").build())
             repo.refresh(key)
             val calendar = repo.calendars(key).first().single()
             assertTrue(calendar.selected)
             assertEquals("Renamed", calendar.name)
+            assertEquals("team", calendar.groupId)
+            assertEquals(List(2) { "/me/calendarGroups/team/calendars/group-only/calendarView" },
+                List(10) { server.takeRequest().url.encodedPath }.filter { it.endsWith("/calendarView") })
 
             enqueueListing(MockResponse.Builder().code(403).build())
             repo.refresh(key)
@@ -202,8 +229,8 @@ class CalendarRepositoryTest {
         assertTrue(repo.calendars(key).first().isEmpty())
     }
 
-    @Test fun exportedV1SchemaMatchesTheDatabaseRoomCreates() {
-        val file = File("schemas/${CalendarDatabase::class.java.name}/1.json")
+    @Test fun exportedV2SchemaMatchesTheDatabaseRoomCreates() {
+        val file = File("schemas/${CalendarDatabase::class.java.name}/2.json")
         val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
         val sqlite = db.openHelper.readableDatabase
         assertEquals(sqlite.version, schema.getValue("version").jsonPrimitive.int)
@@ -278,5 +305,142 @@ class CalendarRepositoryTest {
             assertEquals(code, account.lastError)
             assertEquals(snapshot, repo.calendars(key).first())
         }
+    }
+
+    @Test fun fullFailureStillPopulatesNearWindowAndRetriesFullNextTime() = runBlocking {
+        val key = add("One")
+        val today = LocalDate.now(clock)
+        val near = DateWindow.near(today, clock.zone)
+        val full = DateWindow.full(today, clock.zone)
+        failFull = true
+        signIn(key)
+        assertEquals(listOf(full, near), windows.map { it.second })
+        val state = requireNotNull(db.events().state(key, "one"))
+        assertNull(state.lastFullSyncAt)
+        assertEquals(now.toEpochMilli(), state.lastSyncAt)
+        assertEquals("io_error", state.lastError)
+        assertEquals(near.first.toString(), state.windowStart)
+        assertEquals(eventIds, db.events().entries(near).first().map { it.event.eventId })
+        failFull = false
+        repo.sync()
+        assertEquals(full, windows.last().second)
+        assertNull(db.events().state(key, "one")?.lastError)
+    }
+
+    @Test fun bareUnauthorizedAfterRefreshRetainsOriginalChallenge() = runBlocking {
+        val key = add("One")
+        calendarChallenge = """{"access_token":{"fixture":null}}"""
+        rejected.add("bare")
+        signIn(key)
+        assertEquals(AccountState.SIGN_IN_NEEDED, db.dao().account(key)?.state)
+        repo.signIn(key) { assertEquals(calendarChallenge, it.pendingClaims); throw SignInCancelled() }
+    }
+
+    @Test fun rangeReplacementFailureIsolationAndCascades() = runBlocking {
+        val key = add("One")
+        signIn(key)
+        val range = DateWindow.full(LocalDate.now(clock), clock.zone)
+        suspend fun ids(cal: String) = db.events().entries(range).first().filter { it.event.calendarId == cal }.map { it.event.eventId }
+        assertEquals(range, windows.single().second)
+        repo.select(key, "two", true)
+        assertEquals(range, windows.last().second)
+        failingCalendar = "one"
+        eventIds = listOf("b")
+        repo.sync()
+        assertEquals(listOf("a", "b"), ids("one"))
+        assertEquals(listOf("b"), ids("two"))
+        assertEquals("io_error", db.events().state(key, "one")?.lastError)
+        assertEquals(DateWindow.near(LocalDate.now(clock), clock.zone), windows.last().second)
+        failingCalendar = null
+        now = now.plus(Duration.ofHours(24))
+        repo.sync()
+        assertEquals(DateWindow.full(LocalDate.now(clock), clock.zone), windows.last().second)
+        assertNull(db.events().state(key, "one")?.lastError)
+        repo.select(key, "one", false)
+        suspend fun count() = db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM events").use { it.moveToFirst(); it.getInt(0) }
+        assertEquals(1, count())
+        remote = remote.filter { it.id != "two" }
+        repo.refresh(key)
+        assertEquals(0, count())
+        repo.select(key, "one", true)
+        assertEquals(1, count())
+        repo.remove(key)
+        assertEquals(0, count())
+    }
+
+    @Test fun extensionFetchesOnlyBothOuterBandsAndKeepsCache() = runBlocking {
+        val key = add("One")
+        signIn(key)
+        val inner = DateWindow.full(LocalDate.now(clock), clock.zone)
+        val outer = DateWindow.full(LocalDate.now(clock), clock.zone, 2)
+        val before = db.events().entries(inner).first()
+        eventIds = listOf("extra")
+        val result = repo.extend("test", false, inner, outer)
+        assertTrue(result.complete)
+        assertEquals(setOf("extra"), result.entries.map { it.event.eventId }.toSet())
+        assertEquals(listOf(outer.copy(until = inner.first), outer.copy(first = inner.until)), windows.takeLast(2).map { it.second })
+        assertEquals(before, db.events().entries(inner).first())
+    }
+
+    @Test fun graphChallengeSurvivesUntilNextInteractiveSignIn() = runBlocking {
+        val key = add("One")
+        signIn(key)
+        val claims = """{"access_token":{"fixture":null}}"""
+        MockWebServer().use { server ->
+            server.start()
+            val encoded = java.util.Base64.getEncoder().encodeToString(claims.toByteArray())
+            server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Bearer claims=\"$encoded\"").build())
+            repo = CalendarRepository(db, auth, GraphClient(server.url("/")), clock)
+            rejected.add("ui")
+            repo.refresh(key)
+            assertEquals(claims, claimsReceived.last())
+            assertEquals(AccountState.SIGN_IN_NEEDED, db.dao().account(key)?.state)
+            repo.signIn(key) { assertEquals(claims, it.pendingClaims); throw SignInCancelled() }
+        }
+    }
+
+    @Test fun insertionFailureRollsBackDeletionAndSignOutClearsEvents() = runBlocking {
+        val key = add("One")
+        signIn(key)
+        val dbEvents = db.events()
+        val window = DateWindow.full(LocalDate.now(clock), clock.zone)
+        val before = dbEvents.entries(window).first()
+        db.openHelper.writableDatabase.execSQL("""CREATE TRIGGER reject_event BEFORE INSERT ON events
+            WHEN NEW.eventId = 'reject' BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        eventIds = listOf("new", "reject")
+        repo.sync()
+        assertEquals(before, dbEvents.entries(window).first())
+        assertNotNull(dbEvents.state(key, "one")?.lastError)
+        repo.signOut(key)
+        assertNull(dbEvents.state(key, "one"))
+        db.openHelper.readableDatabase.query("SELECT count(*) FROM events").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+    }
+
+    @Test fun calendarChallengeRetriesWithClaimsAndRetainsSnapshotWhenInteractionIsRequired() = runBlocking {
+        val key = add("One")
+        calendarChallenge = """{"access_token":{"fixture":null}}"""
+        signIn(key)
+        assertEquals(listOf(false, true), tokens)
+        assertEquals(calendarChallenge, claimsReceived.last())
+        val range = DateWindow.full(LocalDate.now(clock), clock.zone)
+        val old = db.events().entries(range).first()
+        assertEquals(2, old.size)
+        rejected.add("ui")
+        repo.sync()
+        val account = requireNotNull(db.dao().account(key))
+        assertEquals(AccountState.SIGN_IN_NEEDED, account.state)
+        assertEquals(calendarChallenge, account.pendingClaims)
+        assertEquals(old, db.events().entries(range).first())
+        rejected.clear()
+        calendarChallenge = null
+        repo.signIn(key) {
+            assertEquals(account.pendingClaims, it.pendingClaims)
+            Identity("identity", "test@lab.example", 1000L)
+        }
+        assertNull(db.dao().account(key)?.pendingClaims)
+        assertEquals(AccountState.SIGNED_IN, db.dao().account(key)?.state)
     }
 }

@@ -7,8 +7,12 @@ import at.sw.bettercalendarm365.graph.CalendarService
 import at.sw.bettercalendarm365.graph.GraphFailure
 import com.microsoft.identity.client.exception.MsalException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
+import java.time.*
+import kotlinx.coroutines.flow.first
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,6 +21,7 @@ class CalendarRepository(
     private val db: CalendarDatabase,
     private val auth: AccountAuth,
     private val graph: CalendarService,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) {
     private val dao = db.dao()
     private val operations = Mutex()
@@ -29,7 +34,54 @@ class CalendarRepository(
             input.clientId.trim().lowercase(), input.tenant.trim().lowercase()))
     }
 
-    suspend fun select(key: String, id: String, selected: Boolean) = dao.select(key, id, selected)
+    val selectedCalendars = dao.selectedCalendars()
+    val states = db.events().states()
+    fun entries(window: DateWindow) = db.events().entries(window)
+    fun search(query: String, body: Boolean, window: DateWindow, now: Instant) =
+        db.events().search(query, body, window, now)
+
+    suspend fun select(key: String, id: String, selected: Boolean) = perform(key) { account ->
+        val calendar = dao.snapshot(key).find { it.id == id } ?: return@perform
+        if (calendar.selected == selected) return@perform
+        db.withTransaction {
+            dao.select(key, id, selected)
+            db.events().reset(key, id)
+            if (!selected) db.events().clear(key, id)
+        }
+        if (selected && account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED)
+            syncCalendar(Session(account), calendar.copy(selected = true))
+    }
+
+    suspend fun sync() {
+        for (candidate in accounts.first()) perform(candidate.key) { account ->
+            if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) synchronize(account)
+        }
+    }
+
+    private class ClaimsRequired(val claims: String?, val reason: Exception) : Exception(reason)
+
+    // A session spans discovery and all calendarView pages for one account.
+    private inner class Session(val account: Account) {
+        private var access: Access? = null
+        suspend fun <T> read(fetch: suspend (String) -> T): T {
+            val current = access ?: auth.silent(account).also { access = it }
+            try {
+                return fetch(current.token)
+            } catch (failure: GraphFailure) {
+                if (failure.status != 401) throw failure
+                val challenged = account.copy(pendingClaims = failure.claims)
+                try {
+                    val fresh = auth.silent(challenged, true)
+                    access = fresh
+                    return fetch(fresh.token)
+                } catch (retry: Exception) {
+                    if (requiresUi(retry)) throw ClaimsRequired((retry as? GraphFailure)?.claims ?: failure.claims, retry)
+                    throw retry
+                }
+            }
+        }
+        val expiresAt get() = access?.expiresAt
+    }
 
     suspend fun signIn(key: String, acquire: suspend (Account) -> Identity) = perform(key) { old ->
         val identity = acquire(old)
@@ -37,7 +89,7 @@ class CalendarRepository(
         if (changed) release(old)
         val account = old.copy(msalId = identity.id, upn = identity.username,
             displayName = if (changed) null else old.displayName,
-            expiresAt = identity.expiresAt, state = AccountState.SIGNED_IN, lastError = null)
+            expiresAt = identity.expiresAt, pendingClaims = null, state = AccountState.SIGNED_IN, lastError = null)
         db.withTransaction {
             if (changed) dao.clear(key)
             dao.update(account)
@@ -47,32 +99,93 @@ class CalendarRepository(
 
     suspend fun refresh(key: String) = perform(key) { synchronize(it) }
 
-    private suspend fun synchronize(account: Account) {
-        try {
-            synchronize(account, forceRefresh = false)
-        } catch (failure: GraphFailure) {
-            if (failure.status != 401) throw failure
-            synchronize(account, forceRefresh = true)
-        }
-    }
-
-    private suspend fun synchronize(account: Account, forceRefresh: Boolean) {
-        val access = auth.silent(account, forceRefresh)
-        val current = account.copy(expiresAt = access.expiresAt)
-        dao.update(current)
-        val me = graph.me(access.token)
-        val calendars = graph.calendars(access.token)
-        db.withTransaction {
+    private suspend fun synchronize(account: Account) = withContext(Dispatchers.IO) {
+        val session = Session(account)
+        val (me, calendars) = session.read { graph.me(it) to graph.calendars(it) }
+        val selected = db.withTransaction {
             val previous = dao.snapshot(account.key).associateBy { it.id }
             val rows = calendars.distinctBy { it.id }.map {
                 CalendarRow(account.key, it.id, it.name, it.hexColor?.takeIf(String::isNotBlank) ?: it.color, it.canEdit,
-                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar)
+                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId)
             }
-            dao.clear(account.key)
+            val ids = rows.mapTo(mutableSetOf()) { it.id }
+            dao.deleteCalendars(previous.values.filter { it.id !in ids })
             dao.insertCalendars(rows)
-            dao.update(current.copy(upn = me.userPrincipalName, displayName = me.displayName,
+            dao.update(account.copy(expiresAt = session.expiresAt, pendingClaims = null, upn = me.userPrincipalName, displayName = me.displayName,
                 state = AccountState.SIGNED_IN, lastError = null))
+            rows.filter { it.selected }
         }
+        for (calendar in selected) syncCalendar(session, calendar)
+    }
+
+    private suspend fun syncCalendar(session: Session, calendar: CalendarRow) {
+        val events = db.events()
+        val key = calendar.accountKey
+        val id = calendar.id
+        val old = events.state(key, id) ?: SyncState(key, id)
+        val now = clock.millis()
+        val full = old.lastFullSyncAt?.let { now - it !in 0 until Duration.ofDays(1).toMillis() } ?: true
+        val today = LocalDate.now(clock)
+        val near = DateWindow.near(today, clock.zone)
+        var w = if (full) DateWindow.full(today, clock.zone) else near
+        var fullFailure: Exception? = null
+        suspend fun fetch() = session.read { graph.calendarView(it, calendar, w) }
+        try {
+            val rows = try {
+                fetch()
+            } catch (failure: Exception) {
+                if (!full || failure is CancellationException) throw failure
+                fullFailure = failure
+                w = near
+                fetch()
+            }
+            val fullSuccess = full && fullFailure == null
+            db.withTransaction {
+                events.deleteRange(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
+                events.put(rows)
+                if (fullSuccess) events.trim(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
+                events.save(old.copy(windowStart = if (fullSuccess || old.lastFullSyncAt == null) w.first.toString() else old.windowStart,
+                    windowEnd = if (fullSuccess || old.lastFullSyncAt == null) w.until.toString() else old.windowEnd,
+                    lastSyncAt = now, lastFullSyncAt = if (fullSuccess) now else old.lastFullSyncAt,
+                    lastError = fullFailure?.let(::errorCode)))
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            events.save(old.copy(lastError = errorCode(failure)))
+            fullFailure?.takeIf(::requiresUi)?.let { throw it }
+            if (requiresUi(failure)) throw failure
+        }
+        fullFailure?.takeIf(::requiresUi)?.let { throw it }
+    }
+
+    data class Extension(val entries: List<Entry>, val complete: Boolean)
+
+    suspend fun extend(query: String, body: Boolean, inner: DateWindow, outer: DateWindow): Extension = withContext(Dispatchers.IO) {
+        val tokens = EventSearch.tokens(query)
+        val result = mutableListOf<Entry>()
+        var complete = true
+        for (candidate in accounts.first()) perform(candidate.key) { account ->
+            val calendars = dao.snapshot(account.key).filter { it.selected }
+            if (calendars.isEmpty()) return@perform
+            if (account.state == AccountState.SIGN_IN_NEEDED) {
+                complete = false
+                return@perform
+            }
+            val session = Session(account)
+            for (calendar in calendars) for (window in listOf(outer.copy(until = inner.first), outer.copy(first = inner.until))) {
+                try {
+                    session.read { token -> graph.calendarView(token, calendar, window) { EventSearch.matches(it, tokens, body) } }
+                        .mapTo(result) { Entry(it, calendar.name, calendar.color, account.label) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    complete = false
+                    if (requiresUi(failure)) throw failure
+                }
+            }
+        }
+        Extension(result, complete)
     }
 
     private suspend fun release(account: Account, bestEffort: Boolean = false) {
@@ -91,7 +204,7 @@ class CalendarRepository(
         release(account)
         db.withTransaction {
             dao.clear(key)
-            dao.update(account.copy(msalId = null, expiresAt = null, displayName = null,
+            dao.update(account.copy(msalId = null, pendingClaims = null, expiresAt = null, displayName = null,
                 state = AccountState.SIGN_IN_NEEDED, lastError = null))
         }
     }
@@ -116,19 +229,28 @@ class CalendarRepository(
                 return
             } catch (failure: Exception) {
                 val current = dao.account(key) ?: return
-                val needed = failure is MsalUiRequiredException || failure is SignInNeeded ||
-                    (failure is GraphFailure && failure.status == 401)
-                // Persist only bounded diagnostic codes. SDK messages and HTTP bodies can contain PII.
-                val code = when (failure) {
-                    is MsalException -> failure.errorCode.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,64}")) } ?: "msal_error"
-                    is SignInNeeded -> "account_missing"
-                    is GraphFailure -> "graph_http_${failure.status}"
-                    is IOException -> "io_error"
-                    else -> "operation_failed"
-                }
+                val needed = requiresUi(failure)
+                val code = errorCode(failure)
                 dao.update(current.copy(state = if (needed) AccountState.SIGN_IN_NEEDED else AccountState.ERROR,
-                    expiresAt = if (needed) null else current.expiresAt, lastError = code))
+                    expiresAt = if (needed) null else current.expiresAt, lastError = code,
+                    pendingClaims = when (failure) {
+                        is ClaimsRequired -> failure.claims ?: current.pendingClaims
+                        is GraphFailure -> failure.claims ?: current.pendingClaims
+                        else -> current.pendingClaims
+                    }))
             }
         }
+    }
+
+    private fun requiresUi(failure: Exception) = failure is ClaimsRequired || failure is MsalUiRequiredException || failure is SignInNeeded ||
+        (failure is GraphFailure && failure.status == 401)
+
+    private fun errorCode(failure: Exception): String = when (failure) {
+        is ClaimsRequired -> errorCode(failure.reason)
+        is MsalException -> failure.errorCode.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,64}")) } ?: "msal_error"
+        is SignInNeeded -> "account_missing"
+        is GraphFailure -> "graph_http_${failure.status}"
+        is IOException -> "io_error"
+        else -> "operation_failed"
     }
 }

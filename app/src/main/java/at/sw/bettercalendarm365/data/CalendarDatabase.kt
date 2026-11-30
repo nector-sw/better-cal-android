@@ -17,6 +17,7 @@ data class Account(
     val msalId: String? = null,
     val expiresAt: Long? = null,
     val lastError: String? = null,
+    val pendingClaims: String? = null,
 )
 
 @Entity(tableName = "calendars", primaryKeys = ["accountKey", "id"],
@@ -30,6 +31,7 @@ data class CalendarRow(
     val canEdit: Boolean,
     val isDefault: Boolean,
     val selected: Boolean,
+    val groupId: String? = null,
 )
 
 @Dao
@@ -42,20 +44,24 @@ interface CalendarDao {
     @Update suspend fun update(row: Account)
     @Delete suspend fun delete(row: Account)
 
+    @Query("SELECT * FROM calendars WHERE selected")
+    fun selectedCalendars(): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE accountKey = :key ORDER BY isDefault DESC, name COLLATE NOCASE, id")
     fun calendars(key: String): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE accountKey = :key")
     suspend fun snapshot(key: String): List<CalendarRow>
     @Query("DELETE FROM calendars WHERE accountKey = :key")
     suspend fun clear(key: String)
-    @Insert suspend fun insertCalendars(rows: List<CalendarRow>)
+    @Delete suspend fun deleteCalendars(rows: List<CalendarRow>)
+    @Upsert suspend fun insertCalendars(rows: List<CalendarRow>)
     @Query("UPDATE calendars SET selected = :selected WHERE accountKey = :key AND id = :id")
     suspend fun select(key: String, id: String, selected: Boolean)
     @Query("SELECT EXISTS(SELECT 1 FROM accounts WHERE `key` != :key AND msalId = :id)")
     suspend fun hasOtherBinding(key: String, id: String): Boolean
 }
 
-@Database(entities = [Account::class, CalendarRow::class], version = 1, exportSchema = true)
+@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class], version = 2, exportSchema = true)
 abstract class CalendarDatabase : RoomDatabase() {
+    abstract fun events(): EventDao
     abstract fun dao(): CalendarDao
 }

@@ -1,5 +1,6 @@
 package at.sw.bettercalendarm365.auth
 
+import com.microsoft.identity.client.claims.ClaimsRequest
 import android.app.Activity
 import android.content.Context
 import at.sw.bettercalendarm365.BuildConfig
@@ -37,6 +38,7 @@ class MsalAccounts(private val context: Context) : AccountAuth {
                     .withScopes(scopes)
                     .fromAuthority(authority(account.tenant))
                     .apply { account.upn?.let { withLoginHint(it) } }
+                    .apply { account.pendingClaims?.let { withClaims(ClaimsRequest.getClaimsRequestFromJsonString(it)) } }
                     .withCallback(callback).build()
                 pca.acquireToken(parameters)
             }
@@ -47,6 +49,7 @@ class MsalAccounts(private val context: Context) : AccountAuth {
         val pca = client(account)
         val identity = account.msalId?.let { pca.getAccount(it) } ?: throw SignInNeeded()
         val parameters = AcquireTokenSilentParameters.Builder()
+            .apply { account.pendingClaims?.let { withClaims(ClaimsRequest.getClaimsRequestFromJsonString(it)) } }
             .forceRefresh(forceRefresh)
             .forAccount(identity).fromAuthority(authority(account.tenant)).withScopes(scopes).build()
         val result = pca.acquireTokenSilent(parameters)

@@ -1,5 +1,7 @@
 package at.sw.bettercalendarm365.graph
 
+import at.sw.bettercalendarm365.data.*
+import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -34,6 +36,7 @@ data class GraphCalendar(
     val canEdit: Boolean = false,
     val isDefaultCalendar: Boolean = false,
     val owner: Owner? = null,
+    @kotlinx.serialization.Transient val groupId: String? = null,
 )
 
 @Serializable
@@ -47,27 +50,30 @@ private val secondsPattern = Regex("[0-9]+")
 private class RetryBudget {
     private var remainingMs = 30_000L
 
-    fun nextWait(status: Int, header: String?, attempt: Int): Long {
-        if (status !in setOf(429, 503, 504) || attempt == 3) throw GraphFailure(status)
+    fun nextWait(failure: IOException, header: String?, attempt: Int): Long {
         val wait = retryDelay(header, attempt)
-        if (wait > remainingMs) throw GraphFailure(status)
+        if (attempt == 3 || wait > remainingMs) throw failure
         remainingMs -= wait
         return wait
     }
 }
 
-class GraphFailure(val status: Int) : IOException("Graph HTTP $status")
+class GraphFailure(val status: Int, val claims: String? = null) : IOException("Graph HTTP $status")
 
 interface CalendarService {
+    suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+        include: (Event) -> Boolean = { true }): List<Event>
     suspend fun me(token: String): GraphUser
     suspend fun calendars(token: String): List<GraphCalendar>
 }
 
 class GraphClient(
     private val base: HttpUrl = "https://graph.microsoft.com/v1.0/".toHttpUrl(),
+    http: OkHttpClient = OkHttpClient(),
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) : CalendarService {
-    private val client = OkHttpClient.Builder()
+    private val client = http.newBuilder()
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(false)
         .retryOnConnectionFailure(false)
         .addNetworkInterceptor { chain ->
@@ -95,41 +101,62 @@ class GraphClient(
     override suspend fun calendars(token: String): List<GraphCalendar> {
         val fields = "id,name,color,hexColor,canEdit,owner,isDefaultCalendar"
         val budget = RetryBudget()
-        val calendars = pages<GraphCalendar>(endpoint("me", "calendars", fields = fields), token, budget)
-        val groups = pages<CalendarGroup>(endpoint("me", "calendarGroups", fields = "id"), token, budget)
-        for (group in groups.distinctBy { it.id }) {
-            val url = endpoint("me", "calendarGroups", group.id, "calendars", fields = fields)
-            calendars.addAll(pages<GraphCalendar>(url, token, budget))
+        val calendars = pages<GraphCalendar, GraphCalendar>(endpoint("me", "calendars", fields = fields), token, budget) { it }
+        val groups = pages<CalendarGroup, String>(endpoint("me", "calendarGroups", fields = "id"), token, budget) { it.id }
+        for (group in groups.distinct()) {
+            val url = endpoint("me", "calendarGroups", group, "calendars", fields = fields)
+            calendars.addAll(pages<GraphCalendar, GraphCalendar>(url, token, budget) { it.copy(groupId = group) })
         }
         return calendars.distinctBy { it.id }
     }
 
-    private suspend inline fun <reified T> pages(first: HttpUrl, token: String, budget: RetryBudget): MutableList<T> {
+    override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+        include: (Event) -> Boolean): List<Event> {
+        val route = calendar.groupId?.let { arrayOf("me", "calendarGroups", it) } ?: arrayOf("me")
+        val url = endpoint(*route, "calendars", calendar.id, "calendarView", fields = EVENT_FIELDS).newBuilder()
+            .addQueryParameter("startDateTime", window.start.toString())
+            .addQueryParameter("endDateTime", window.end.toString())
+            .addQueryParameter("\$top", "250").build()
+        return pages<JsonObject, Event>(url, token, RetryBudget(), events = true) {
+            it.toEvent(calendar.accountKey, calendar.id).takeIf(include)
+        }
+    }
+
+    private suspend inline fun <reified T, R : Any> pages(first: HttpUrl, token: String, budget: RetryBudget,
+        events: Boolean = false, transform: (T) -> R?): MutableList<R> {
         var url: HttpUrl? = first
         val seen = mutableSetOf<HttpUrl>()
-        val result = mutableListOf<T>()
+        val result = mutableListOf<R>()
         while (url != null) {
             if (url.scheme != base.scheme || url.host != base.host || url.port != base.port ||
                 !seen.add(url)) throw IOException("Invalid Graph pagination")
-            val page = json.decodeFromString<Page<T>>(get(url, token, budget))
-            result.addAll(page.value)
+            val page = json.decodeFromString<Page<T>>(get(url, token, budget, events))
+            page.value.mapNotNullTo(result, transform)
             url = page.next?.toHttpUrl()
         }
         return result
     }
 
-    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget): String {
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false): String {
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
+            .apply { if (events) header("Prefer", "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"") }.build()
         for (attempt in 0..3) {
-            val response = client.newCall(request).readGraphResponse()
+            val response = try {
+                client.newCall(request).readGraphResponse()
+            } catch (e: IOException) {
+                pause(budget.nextWait(e, null, attempt))
+                continue
+            }
             response.body?.let { return it }
-            pause(budget.nextWait(response.code, response.retryAfter, attempt))
+            val failure = GraphFailure(response.code, response.claims)
+            if (response.code !in setOf(429, 503, 504)) throw failure
+            pause(budget.nextWait(failure, response.retryAfter, attempt))
         }
         error("Unreachable retry state")
     }
 }
 
-internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?)
+internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?, val claims: String?)
 
 internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
@@ -139,7 +166,8 @@ internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellabl
         override fun onResponse(call: Call, response: Response) {
             continuation.resumeWith(runCatching {
                 response.use {
-                    GraphResponse(it.code, it.header("Retry-After"), if (it.isSuccessful) it.body.string() else null)
+                    GraphResponse(it.code, it.header("Retry-After"), if (it.isSuccessful) it.body.string() else null,
+                        if (it.code == 401) decodeClaims(it.headers("WWW-Authenticate")) else null)
                 }
             })
         }

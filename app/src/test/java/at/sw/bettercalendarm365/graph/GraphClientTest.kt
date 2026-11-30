@@ -1,5 +1,8 @@
 package at.sw.bettercalendarm365.graph
 
+import at.sw.bettercalendarm365.data.*
+import java.time.LocalDate
+import java.time.ZoneId
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -11,6 +14,11 @@ import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.net.SocketTimeoutException
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,6 +26,37 @@ import org.junit.Test
 private fun json(body: String) = MockResponse.Builder().body(body).build()
 
 class GraphClientTest {
+    @Test fun mapsAndFiltersBeforeReadingNextPageAndRetriesOnlyThatPage() = runBlocking {
+        val base = "https://graph.example/".toHttpUrl()
+        val paths = mutableListOf<String>()
+        val mapped = mutableListOf<String>()
+        val waits = mutableListOf<Long>()
+        fun event(id: String) = """{"id":"$id","start":{"dateTime":"2026-05-12T09:00:00Z"},"end":{"dateTime":"2026-05-12T10:00:00Z"}}"""
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals(30_000, chain.readTimeoutMillis())
+            paths.add(chain.request().url.encodedPath)
+            val body = when (paths.size) {
+                1 -> """{"value":[${event("discard")}],"@odata.nextLink":"${base}next"}"""
+                2 -> throw SocketTimeoutException()
+                3 -> throw IOException()
+                else -> """{"value":[${event("match")}]}"""
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val calendar = CalendarRow("a", "x/y", "Team", null, false, false, true, groupId = "a/b")
+        val result = GraphClient(base, http) { waits.add(it) }.calendarView("fixture", calendar,
+            DateWindow.full(LocalDate.now(), ZoneId.of("UTC"))) {
+            if (it.eventId == "discard") assertEquals(1, paths.size)
+            mapped.add(it.eventId)
+            it.eventId == "match"
+        }
+        assertEquals(listOf("/me/calendarGroups/a%2Fb/calendars/x%2Fy/calendarView", "/next", "/next", "/next"), paths)
+        assertEquals(listOf(1000L, 2000L), waits)
+        assertEquals(listOf("discard", "match"), mapped)
+        assertEquals(listOf("match"), result.map { it.eventId })
+    }
+
     @Test fun cancellingPendingResponseCancelsOkHttpCall() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -119,6 +158,7 @@ class GraphClientTest {
             server.enqueue(json("""{"value":[{"id":"three","name":"Team"}]}"""))
             val calendars = GraphClient(server.url("/")).calendars("fixture")
             assertEquals(listOf("Default", "Shared", "Team"), calendars.map { it.name })
+            assertEquals(listOf(null, "a/b", "team"), calendars.map { it.groupId })
             assertEquals(listOf("/me/calendars", "/me/calendarGroups", "/groups-next",
                 "/me/calendarGroups/a%2Fb/calendars", "/calendars-next", "/me/calendarGroups/team/calendars"),
                 List(6) { server.takeRequest().url.encodedPath })
@@ -181,5 +221,35 @@ class GraphClientTest {
         val now = Instant.parse("2024-01-01T00:00:00Z")
         assertEquals(3000L, retryDelay("Mon, 1 Jan 2024 00:00:03 GMT", 0, now))
         assertEquals(4000L, retryDelay("unknown", 2, now))
+    }
+
+    @Test fun eventPagesPreservePreferencesFloatingDatesAndMeetingLinks() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val next = server.url("/continuation")
+            fun event(id: String, link: String) = """{"id":"$id","isAllDay":true,
+                "start":{"dateTime":"2026-05-12T00:00:00.0000000","timeZone":"UTC"},
+                "end":{"dateTime":"2026-05-13T00:00:00.0000000","timeZone":"UTC"},$link}"""
+            val one = event("one", """"onlineMeeting":{"joinUrl":"https://meet.example/new"},"onlineMeetingUrl":"https://meet.example/old" """)
+            val two = event("two", """"onlineMeetingUrl":"https://meet.example/old" """)
+            server.enqueue(json("""{"value":[$one],"@odata.nextLink":"$next"}"""))
+            server.enqueue(json("""{"value":[$two]}"""))
+            val day = LocalDate.parse("2026-05-12")
+            val range = DateWindow.near(day, ZoneId.of("Europe/Vienna"))
+            val rows = GraphClient(server.url("/")).calendarView("test", CalendarRow("a","x/y","Lab",null,false,true,true), range)
+            assertEquals(listOf("https://meet.example/new","https://meet.example/old"), rows.map { it.joinUrl })
+            for (zone in listOf("Europe/Vienna","America/Los_Angeles").map(ZoneId::of)) {
+                assertEquals(day, rows.first().start(zone).toLocalDate())
+                assertEquals(day.plusDays(1), rows.first().end(zone).toLocalDate())
+            }
+            val first = server.takeRequest()
+            assertEquals("/me/calendars/x%2Fy/calendarView", first.url.encodedPath)
+            assertEquals("250", first.url.queryParameter("\$top"))
+            assertEquals(range.start.toString(), first.url.queryParameter("startDateTime"))
+            assertEquals(EVENT_FIELDS, first.url.queryParameter("\$select"))
+            for (request in listOf(first, server.takeRequest())) {
+                assertEquals("""outlook.timezone="UTC", outlook.body-content-type="text" """.trim(), request.headers["Prefer"])
+            }
+        }
     }
 }

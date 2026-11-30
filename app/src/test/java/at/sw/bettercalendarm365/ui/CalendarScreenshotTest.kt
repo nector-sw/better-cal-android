@@ -1,0 +1,85 @@
+package at.sw.bettercalendarm365.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import at.sw.bettercalendarm365.data.*
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.*
+import kotlinx.serialization.json.Json
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "de-rDE-w393dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class CalendarScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+    private val zone = ZoneId.of("Europe/Vienna")
+    private val today = LocalDate.parse("2026-05-12")
+    private val now = today.atTime(10, 15).atZone(zone)
+    private val window = DateWindow.full(today, zone)
+
+    private fun row(subject: String, offset: Long, hour: Int, minutes: Long, team: Boolean = true): Entry {
+        val start = today.plusDays(offset).atTime(hour, 0).atZone(zone)
+        return Entry(Event("lab", if (team) "team" else "studio", subject, start.toInstant().toEpochMilli(),
+            start.plusMinutes(minutes).toInstant().toEpochMilli(), subject = subject, location = if (team) "Raum West" else "Atelier",
+            organizerName = "Projektbüro", organizerAddress = "team@lab.example", responseStatus = "accepted",
+            attendees = Json.encodeToString(listOf(Attendee("Planung", "plan@lab.example", "required", "accepted"))),
+            bodyText = "Entwürfe gemeinsam durchgehen und die nächsten Schritte für den Prototyp festlegen.",
+            webLink = "https://calendar.example/termin", joinUrl = "https://meet.example/termin"),
+            if (team) "Projektteam" else "Werkstatt", if (team) "#388b79" else "#ce7935", "Labor")
+    }
+
+    private val workshop = row("Projektwerkstatt", 0, 9, 90)
+    private val allDay = row("Projekttag", 0, 0, 1440).let { it.copy(event = it.event.copy(isAllDay = true,
+        allDayStartDate = today.toString(), allDayEndDate = today.plusDays(1).toString())) }
+    private val rows = listOf(allDay, workshop, row("Skizzen", 0, 10, 60, false), row("Entwurfsrunde", 0, 14, 75),
+        row("Modellbau", 1, 8, 120, false), row("Planung", 2, 11, 60), row("Übergabe", 3, 9, 90),
+        row("Briefing", -1, 9, 45), row("Abnahme", 9, 13, 60), row("Projektstart", -6, 11, 60))
+
+    @Composable private fun Screen(screen: String) {
+        when (screen) {
+            "detail" -> EventDetail(workshop, zone) {}
+            "search", "empty" -> SearchResults(if (screen == "search") "Projekt" else "Exkursion", {}, false, {},
+                if (screen == "search") listOf(workshop, rows.last()) else emptyList(), now, window, true,
+                true, false, false, {}, {}, {}, extend = {})
+            else -> {
+                val view = when (screen) { "agenda" -> CalendarView.Agenda; "week" -> CalendarView.Week; else -> CalendarView.Month }
+                CalendarFrame(view, today, now, true, "12.05.2026 10:10", false, false, {}, {}, {}, {}, {}, {}, {}) {
+                    when (view) {
+                        CalendarView.Agenda -> AgendaView(rows, window.copy(first = today), {})
+                        CalendarView.Week -> TimeGrid(rows, today.minusDays(1), 7, now, {})
+                        else -> MonthView(rows, today, now, {})
+                    }
+                }
+            }
+        }
+    }
+
+    private fun capture(screen: String, dark: Boolean) {
+        compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
+        val mode = if (dark) "dark" else "light"
+        compose.onRoot().captureRoboImage("$screen-de-$mode.png")
+    }
+
+    @Test fun agendaLight() = capture("agenda", false)
+    @Test fun agendaDark() = capture("agenda", true)
+    @Test fun weekLight() = capture("week", false)
+    @Test fun weekDark() = capture("week", true)
+    @Test fun monthLight() = capture("month", false)
+    @Test fun monthDark() = capture("month", true)
+    @Test fun detailLight() = capture("detail", false)
+    @Test fun detailDark() = capture("detail", true)
+    @Test fun searchLight() = capture("search", false)
+    @Test fun searchDark() = capture("search", true)
+    @Test fun emptyLight() = capture("empty", false)
+    @Test fun emptyDark() = capture("empty", true)
+}

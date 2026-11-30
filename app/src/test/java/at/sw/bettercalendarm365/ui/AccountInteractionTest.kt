@@ -49,6 +49,33 @@ class AccountInteractionTest {
     }
 
     @OptIn(ExperimentalTestApi::class)
+    @Test fun addAccountSaveWaitsForBusyOperation() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as CalendarApplication
+        val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()
+        val release = CompletableDeferred<Unit>()
+        try {
+            val actions = AccountActions()
+            val repo = CalendarRepository(db, app.auth, GraphClient())
+            compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
+            compose.onNodeWithContentDescription("Menu").performClick()
+            compose.onNodeWithText("Accounts").performClick()
+            compose.onNodeWithText("Add account").performClick()
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextInput("Lab")
+            fields[1].performTextInput(java.util.UUID.randomUUID().toString())
+            fields[2].performTextInput("lab.example")
+            compose.runOnIdle { actions.run { release.await() } }
+            compose.onNodeWithText("Save account").performClick()
+            compose.runOnIdle { release.complete(Unit) }
+            compose.waitUntilExactlyOneExists(hasText("Lab"), 5000)
+            assertEquals("lab.example", repo.accounts.first().single().tenant)
+        } finally {
+            release.complete(Unit)
+            db.close()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test fun queuedSelectionSurvivesLeavingCalendars() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()
@@ -60,6 +87,7 @@ class AccountInteractionTest {
             db.dao().insertCalendars(listOf(calendar))
             val actions = AccountActions()
             compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
+            compose.onNodeWithContentDescription("Menu").performClick()
             compose.onNodeWithText("Accounts").performClick()
             compose.waitUntilExactlyOneExists(hasText("Calendars"), 5000)
             compose.onNodeWithText("Calendars").performClick()

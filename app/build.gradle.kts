@@ -11,7 +11,7 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
-val appVersion = "0.1.0"
+val appVersion = "0.2.0"
 val signatureHash = providers.gradleProperty("msalSignatureHash").get()
 val credentialsFile = rootProject.file(providers.gradleProperty("bettercalendarKeystoreProperties")
     .orElse("${System.getProperty("user.home")}/.config/bettercalendarm365/keystore.properties").get())
@@ -27,7 +27,7 @@ android {
         applicationId = "at.sw.bettercalendarm365"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = appVersion
         manifestPlaceholders["msalPath"] = "/$signatureHash"
         buildConfigField("String", "MSAL_SIGNATURE_HASH", "\"$signatureHash\"")
@@ -59,7 +59,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+    // MigrationTestHelper reads the exported Room schemas from the (debug) app assets.
+    sourceSets.getByName("debug").assets.srcDir(file("schemas"))
 }
+
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 
 ksp { arg("room.schemaLocation", file("schemas").absolutePath) }
@@ -108,8 +111,12 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.json)
     implementation(libs.coroutines)
+    implementation(libs.work)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.work.testing)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.room.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.compose.test)
     testImplementation(libs.roborazzi.asProvider())

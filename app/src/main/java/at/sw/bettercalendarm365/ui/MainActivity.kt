@@ -27,20 +27,25 @@ import at.sw.bettercalendarm365.data.Account
 import at.sw.bettercalendarm365.data.CalendarRepository
 import java.time.ZoneId
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class AccountActions : ViewModel() {
     var busy by mutableStateOf(false)
         private set
 
     fun selectCalendar(repository: CalendarRepository, key: String, id: String, selected: Boolean) {
-        viewModelScope.launch { repository.select(key, id, selected) }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.select(key, id, selected) }
     }
 
+    private val queue = Mutex()
+
     fun run(block: suspend () -> Unit) {
-        if (busy) return
-        busy = true
         viewModelScope.launch {
-            try { block() } finally { busy = false }
+            queue.withLock {
+                busy = true
+                try { block() } finally { busy = false }
+            }
         }
     }
 }
@@ -52,6 +57,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as CalendarApplication
+        at.sw.bettercalendarm365.data.CalendarWorker.schedule(this)
+        if (savedInstanceState == null) actions.run { app.repository.sync() }
         setContent {
             CalendarTheme {
                 CalendarApp(app.repository, actions) { account -> app.auth.interactive(this, account) }
@@ -60,7 +67,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS, SETTINGS }
+private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS }
 
 @Composable
 internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions,
@@ -76,14 +83,13 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
         Column(Modifier.safeDrawingPadding().imePadding()) {
             if (screen != Screen.HOME) TextButton(onClick = back) { Text(stringResource(R.string.back)) }
             if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            CalendarHome(repository, accounts, actions.busy,
+                refresh = { actions.run { repository.sync() } },
+                accountsPage = { screen = Screen.ACCOUNTS }, diagnostics = { screen = Screen.DIAGNOSTICS },
+                visible = screen == Screen.HOME)
             when (screen) {
-                Screen.HOME -> Page(stringResource(R.string.app_name)) {
-                    Text(stringResource(R.string.phase_one))
-                    Button(onClick = { screen = Screen.ACCOUNTS }) { Text(stringResource(R.string.accounts)) }
-                    OutlinedButton(onClick = { screen = Screen.DIAGNOSTICS }) { Text(stringResource(R.string.diagnostics)) }
-                    OutlinedButton(onClick = { screen = Screen.SETTINGS }) { Text(stringResource(R.string.settings)) }
-                }
-                Screen.ACCOUNTS -> AccountList(accounts, actions.busy, { if (!actions.busy) screen = Screen.ADD }) { action, account ->
+                Screen.HOME -> Unit
+                Screen.ACCOUNTS -> AccountList(accounts, actions.busy, { screen = Screen.ADD }) { action, account ->
                     when (action) {
                         Action.SIGN_IN -> actions.run { repository.signIn(account.key, signIn) }
                         Action.SIGN_OUT -> actions.run { repository.signOut(account.key) }
@@ -98,7 +104,6 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
                 }
                 Screen.CALENDARS -> Calendars(repository, actions, key, accounts.find { it.key == key }?.label.orEmpty())
                 Screen.DIAGNOSTICS -> Diagnostics(accounts)
-                Screen.SETTINGS -> Page(stringResource(R.string.settings)) { Text(stringResource(R.string.settings_stub)) }
             }
         }
     }

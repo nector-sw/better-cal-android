@@ -1,6 +1,14 @@
 # BetterCalendar M365
 
-Native Android calendar for Microsoft 365, for sideloading on Android 15 or later. Version 0.1.0 (1) connects accounts, reads their calendars and stores the selection in Room. The UI supports English, German and system light/dark mode. Calendar views are scheduled for phase 1.
+Native Android calendar for Microsoft 365, for sideloading on Android 15 or later. Version 0.2.0 (2) provides read-only calendar views in English and German, with system light and dark modes.
+
+## Calendar views, sync and search
+
+Choose Agenda, Day, Week or Month. Agenda starts today and loads more dates as you scroll. Tap an event for details or tap a month cell to open that day. The menu opens Accounts, where you can choose calendars for each registration.
+
+Selected calendars are cached in Room for twelve months on either side of today. Opening the app, pulling to refresh and the connected 30-minute background job refresh the previous seven days through the next sixty days. The first sync and daily updates fetch the full window. Deselecting a calendar clears its cache.
+
+Search works offline across selected calendars. Enter at least two characters. Each word must occur in the title, location, organizer, attendees or categories. The description switch includes body text and remembers your choice. Extend range searches another year on both sides online and keeps those results only for the current search.
 
 ## Register each account in Microsoft Entra
 
@@ -24,8 +32,8 @@ The first build downloads Gradle, Maven dependencies and Robolectric’s Android
 
 Debug and release use `~/.config/bettercalendarm365/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). A relative `storeFile` resolves against that file’s directory. Override the path with `-PbettercalendarKeystoreProperties=/absolute/path/to/keystore.properties`. Both debug and release APK packaging require the shared key. Unit and screenshot tests can run without it.
 
-The release APK is copied to `release/BetterCalendar-0.1.0.apk`. R8 is disabled for phase 0.
+The release APK is copied to `release/BetterCalendar-0.2.0.apk`. R8 is disabled.
 
 ## Source layout
 
-Under `app/src/main/java/at/sw/bettercalendarm365/`, `core` validates registration inputs and formats local times, `auth` owns MSAL, `graph` reads profiles and paged calendars, `data` persists accounts and calendar selections, and `ui` contains the Compose screens. WorkManager and Glance are pinned in the catalog for later phases.
+Under `app/src/main/java/at/sw/bettercalendarm365/`, `core` validates registration inputs and formats local times, `auth` owns MSAL, `graph` reads profiles and paged calendars, `data` persists accounts and calendar selections, and `ui` contains the Compose screens. WorkManager schedules silent background sync.

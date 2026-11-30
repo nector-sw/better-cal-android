@@ -8,7 +8,7 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class ManifestTest {
-    @Test fun mergedManifestRetainsPhaseZeroPermissionsAndDisablesBackupAndTransfer() {
+    @Test fun mergedManifestRetainsSyncPermissionsAndDisablesBackupAndTransfer() {
         val config = Properties()
         requireNotNull(javaClass.getResourceAsStream("/com/android/tools/test_config.properties")).use(config::load)
         val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
@@ -16,7 +16,8 @@ class ManifestTest {
         val android = "http://schemas.android.com/apk/res/android"
         val permissions = manifest.elements("uses-permission").map { it.getAttributeNS(android, "name") }.toSet()
         assertEquals(setOf("android.permission.NFC", "android.permission.INTERNET",
-            "android.permission.ACCESS_NETWORK_STATE"), permissions)
+            "android.permission.ACCESS_NETWORK_STATE", "android.permission.WAKE_LOCK",
+            "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.FOREGROUND_SERVICE"), permissions)
         val application = manifest.elements("application").single()
         assertEquals("false", application.getAttributeNS(android, "allowBackup"))
         val resource = application.getAttributeNS(android, "dataExtractionRules")

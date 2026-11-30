@@ -41,5 +41,6 @@
   <string name="more_events">+%1$d</string>
   <string name="grid_all_day">All day</string>
   <string name="more_days">Show more days</string>
+  <string name="period_load_failed">Could not load this period</string>
   <string name="day_not_cached">This day is not saved offline – only the matching event is shown.</string>
 </resources>

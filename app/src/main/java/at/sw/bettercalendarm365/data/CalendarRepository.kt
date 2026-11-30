@@ -27,6 +27,8 @@ class OfflineWrite : IOException()
 class PreviousCreateTarget(val target: CalendarRow) : IOException()
 class RecoveredCreate(val event: Event) : IOException()
 
+internal enum class ViewportResult { Loaded, Skipped, Failed }
+
 class CalendarRepository(
     private val db: CalendarDatabase,
     private val auth: AccountAuth,
@@ -239,8 +241,8 @@ class CalendarRepository(
         }
 
     internal suspend fun cacheMonthRange(calendar: CalendarRow, identity: String, window: DateWindow,
-        previous: DateWindow?): Boolean = withContext(Dispatchers.IO) {
-        var fetched = false
+        previous: DateWindow?): ViewportResult = withContext(Dispatchers.IO) {
+        var result = ViewportResult.Skipped
         perform(calendar.accountKey) { account ->
             if (!online() || account.msalId != identity || account.state == AccountState.SIGN_IN_NEEDED) return@perform
             val key = calendar.accountKey
@@ -257,6 +259,7 @@ class CalendarRepository(
                     markUnavailable(target)
                     return@perform
                 } catch (failure: Exception) {
+                    result = ViewportResult.Failed
                     if (requiresUi(failure)) throw failure
                     return@perform
                 }
@@ -267,9 +270,9 @@ class CalendarRepository(
                     }
                 }
             }
-            fetched = true
+            result = ViewportResult.Loaded
         }
-        fetched
+        result
     }
 
     suspend fun loadEvent(calendar: CalendarRow, id: String): Event = eventOperation(calendar) { session, target ->

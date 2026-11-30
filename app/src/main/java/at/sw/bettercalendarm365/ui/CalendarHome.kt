@@ -121,22 +121,20 @@ private data class Destination(
         listOf(ColumnSelection(CalendarColumn(id, defaultName, 0), selected.map { ColumnMember(id, it.first, it.second) }))
     }
     val allIds = listedColumns.map { it.column.id }.toSet()
-    LaunchedEffect(storedColumns) {
-        if (storedColumns.isNotEmpty()) settings.migrateVisibleColumns(allIds)
-    }
     val visibleIds = visibleColumnIds(allIds, settings.hiddenIds)
     fun toggleColumn(id: Long) {
         val next = if (id in visibleIds) visibleIds - id else visibleIds + id
-        settings.hideColumns(if (next.isEmpty()) emptySet() else allIds - next)
+        if (next.isNotEmpty()) settings.hideColumns(allIds - next)
     }
     val weekColumns = gridColumns(listedColumns, visibleIds, selected, stringResource(R.string.unfiled))
     val visibleKeys = weekColumns.flatMap { it.keys }.toSet().intersect(selected)
     var refreshRequest by remember { mutableIntStateOf(0) }
     fun refreshViewport() { refreshRequest++; refresh() }
-    if (view != CalendarView.Agenda && visible && !current.search && online) {
+    var retryRequest by remember { mutableIntStateOf(0) }
+    val periodFailed = if (view != CalendarView.Agenda && visible && !current.search && online) {
         val keys = visibleKeys + listOfNotNull(current.searchCalendar)
-        CacheMonthRange(repository, window, calendars.filter { it.accountKey to it.id in keys }, accounts, states, refreshRequest)
-    }
+        CacheMonthRange(repository, window, calendars.filter { it.accountKey to it.id in keys }, accounts, states, refreshRequest, retryRequest)
+    } else false
     val scopedRows = rows?.filter { it.event.accountId to it.event.calendarId in visibleKeys }
     val signedOut = accounts.filter { it.msalId == null && it.state == AccountState.SIGN_IN_NEEDED }.map { it.key }.toSet()
     LaunchedEffect(signedOut) {
@@ -235,6 +233,7 @@ private data class Destination(
         }
         val actionDate = when {
             view != CalendarView.Month || !continuousMonth -> anchor
+            anchor in monthRange.first..<monthRange.second -> anchor
             today in monthRange.first..<monthRange.second -> today
             else -> titleMonth.atDay(1).coerceIn(monthRange.first, monthRange.second.minusDays(1))
         }
@@ -253,6 +252,7 @@ private data class Destination(
         fun editColumn(id: Long) { editingColumn = if (columns.any { it.column.id == id }) id else 0L }
         CalendarFrame(view, anchor, now, busy, ::refreshViewport, { move(it) }, { setDay(today) }, ::openSearch,
             jump = ::setDay, titleMonth = titleMonth.takeIf { continuousMonth }, holdDay = { menuDay = it }, mode = settings.mode,
+            retryPeriod = if (periodFailed) ({ retryRequest++ }) else null,
             drawer = { close ->
                 AppDrawer(view, sync, online, states.any { it.lastError != null } || accounts.any { it.lastError != null },
                     { close(::refreshViewport) }, { close { switch(it) } }, accounts, allCalendars,

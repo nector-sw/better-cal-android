@@ -18,11 +18,6 @@ internal class UiSettings(private val prefs: SharedPreferences, legacyConfirm: B
     var hiddenIds by mutableStateOf(prefs.hiddenColumnIds())
         private set
 
-    fun migrateVisibleColumns(ids: Set<Long>) {
-        val legacy = prefs.getStringSet("visible_columns", null) ?: return
-        hideColumns(ids - legacy.mapNotNull(String::toLongOrNull).toSet())
-    }
-
     fun chooseMode(value: CalendarLayoutMode) {
         mode = value
         prefs.edit().putString("layout", if (value == CalendarLayoutMode.Dock) "dock" else "top").apply()
@@ -37,7 +32,7 @@ internal class UiSettings(private val prefs: SharedPreferences, legacyConfirm: B
     }
     fun hideColumns(ids: Set<Long>) {
         hiddenIds = ids
-        prefs.edit().remove("visible_columns").putStringSet("hidden_columns", ids.map(Long::toString).toSet()).apply()
+        prefs.edit().putStringSet("hidden_columns", ids.map(Long::toString).toSet()).apply()
     }
 }
 

@@ -112,6 +112,33 @@ class MonthInteractionTest {
         }
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun viewportFailureOffersRetryAndClearsAfterSuccess() {
+        val windows = java.util.concurrent.CopyOnWriteArrayList<DateWindow>()
+        withViewport({ window ->
+            windows += window
+            if (windows.size == 1) throw java.io.IOException()
+            emptyList()
+        }) {
+            val notice = "Zeitraum konnte nicht geladen werden"
+            compose.waitUntilExactlyOneExists(hasText(notice), 5000)
+            compose.onNodeWithText("Erneut versuchen").performClick()
+            compose.waitUntil(5000) { windows.size == 2 }
+            compose.runOnIdle { assertEquals(windows.first(), windows.last()) }
+            compose.waitUntilDoesNotExist(hasText(notice), 5000)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun viewportFailureNoticeCanBeDismissed() {
+        withViewport({ throw java.io.IOException() }) {
+            val notice = "Zeitraum konnte nicht geladen werden"
+            compose.waitUntilExactlyOneExists(hasText(notice), 5000)
+            compose.onNodeWithContentDescription("Hinweis ausblenden").performClick()
+            compose.waitUntilDoesNotExist(hasText(notice), 5000)
+        }
+    }
+
     @Test fun pullRefreshRetriesAndReloadsVisibleMonth() {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         withViewport({

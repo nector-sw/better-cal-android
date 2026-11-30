@@ -41,5 +41,6 @@
   <string name="more_events">+%1$d</string>
   <string name="grid_all_day">Ganzt.</string>
   <string name="more_days">Weitere Tage anzeigen</string>
+  <string name="period_load_failed">Zeitraum konnte nicht geladen werden</string>
   <string name="day_not_cached">Dieser Tag ist nicht offline gespeichert – nur der gefundene Termin wird angezeigt.</string>
 </resources>

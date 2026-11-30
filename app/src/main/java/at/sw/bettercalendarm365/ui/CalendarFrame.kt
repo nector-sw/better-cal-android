@@ -49,7 +49,7 @@ internal fun periodTitle(view: CalendarView, day: LocalDate, locale: Locale): St
     jump: (LocalDate) -> Unit = {}, titleMonth: YearMonth? = null, holdDay: ((LocalDate) -> Unit)? = null,
     mode: CalendarLayoutMode = CalendarLayoutMode.Top, drawer: @Composable ((() -> Unit) -> Unit) -> Unit = {},
     columnBar: @Composable () -> Unit = {}, dock: @Composable () -> Unit = {}, create: () -> Unit = {},
-    content: @Composable () -> Unit) {
+    retryPeriod: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val titleDate = if (view == CalendarView.Month) titleMonth?.atDay(1) ?: anchor else anchor
     var datePicker by rememberSaveable { mutableStateOf(false) }
@@ -138,6 +138,19 @@ internal fun periodTitle(view: CalendarView, day: LocalDate, locale: Locale): St
                 PullToRefreshBox(busy, refresh, Modifier.fillMaxSize().testTag("calendar-content").nestedScroll(gridEdge).then(swipe)
                     .padding(bottom = if (mode == CalendarLayoutMode.Dock) 80.dp else 0.dp)) {
                     Column(Modifier.fillMaxSize()) { content() }
+                }
+                // The notice can be dismissed so it never hides cached events for good; a new failure shows it again.
+                var noticeHidden by remember { mutableStateOf(false) }
+                LaunchedEffect(retryPeriod == null) { if (retryPeriod == null) noticeHidden = false }
+                if (retryPeriod != null && !noticeHidden) {
+                    val dismissLabel = stringResource(R.string.dismiss_notice)
+                    Snackbar(Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp), action = {
+                        TextButton(retryPeriod) { Text(stringResource(R.string.fb_retry), color = MaterialTheme.colorScheme.inversePrimary) }
+                    }, dismissAction = {
+                        TextButton({ noticeHidden = true }, Modifier.semantics { contentDescription = dismissLabel }) {
+                            Text("✕", color = MaterialTheme.colorScheme.inverseOnSurface)
+                        }
+                    }) { Text(stringResource(R.string.period_load_failed)) }
                 }
                 Row(Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

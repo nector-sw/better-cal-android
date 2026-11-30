@@ -101,4 +101,5 @@
   <string name="drawer_brand">BetterCalendar</string>
     <string name="unfiled">Nicht zugeordnet</string>
     <string name="choose_calendar">Kalender auswählen</string>
+    <string name="dismiss_notice">Hinweis ausblenden</string>
 </resources>

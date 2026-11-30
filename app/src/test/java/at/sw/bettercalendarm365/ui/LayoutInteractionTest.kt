@@ -75,6 +75,8 @@ class LayoutInteractionTest {
             compose.waitUntilExactlyOneExists(hasText("First + Second"), 5000)
             compose.onNodeWithText("First + Second").performClick()
             compose.onNodeWithText("First").assertIsOn().performClick()
+            compose.onNode(hasText("Second") and isToggleable()).assertIsOn().performClick()
+            compose.onNode(hasText("Second") and isToggleable()).assertIsOn()
             compose.onNodeWithText("First").assertIsOff()
             compose.onNodeWithText("Manage columns").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
@@ -160,6 +162,12 @@ class LayoutInteractionTest {
                 swipe(center, center.copy(y = center.y + 250.dp.toPx()))
             }
             compose.runOnIdle { assertEquals(1, calls) }
+            compose.onNodeWithContentDescription("New event").performClick()
+            compose.onAllNodesWithText("Dec 30, 2026").onFirst().assertExists()
+            compose.onNodeWithText("Back").performClick()
+            navigate("Day")
+            compose.onNodeWithText("Wed, Dec 30").assertIsDisplayed()
+            Unit
         }
     }
 

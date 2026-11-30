@@ -225,11 +225,11 @@ class CalendarRepositoryTest {
         val person = repo.calendars(key).first().single { it.isPerson }
         val future = DateWindow.near(LocalDate.now(clock).plusYears(2), clock.zone)
         failingCalendar = person.id
-        assertFalse(repo.cacheMonthRange(person, "identity", future, null))
+        assertEquals(ViewportResult.Failed, repo.cacheMonthRange(person, "identity", future, null))
         assertEquals(AccountState.SIGNED_IN, db.dao().account(key)!!.state)
         assertFalse(db.events().state(key, person.id)!!.freeBusyUnavailable)
         unavailable = true
-        assertFalse(repo.cacheMonthRange(person, "identity", future, null))
+        assertEquals(ViewportResult.Skipped, repo.cacheMonthRange(person, "identity", future, null))
         assertTrue(db.events().state(key, person.id)!!.freeBusyUnavailable)
         assertEquals(setOf("one"), repo.entries(DateWindow.near(LocalDate.now(clock), clock.zone)).first().map { it.event.calendarId }.toSet())
         assertNull(db.dao().account(key)!!.lastError)

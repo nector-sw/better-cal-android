@@ -101,4 +101,5 @@
   <string name="drawer_brand">BetterCalendar</string>
     <string name="unfiled">Unfiled</string>
     <string name="choose_calendar">Choose calendar</string>
+    <string name="dismiss_notice">Hide notice</string>
 </resources>

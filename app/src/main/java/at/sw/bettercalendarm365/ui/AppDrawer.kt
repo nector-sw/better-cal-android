@@ -79,7 +79,7 @@ internal val CalendarView.label get() = when (this) {
                             Row(Modifier.fillMaxWidth().toggleable(row.selected, role = Role.Checkbox, onValueChange = { select(row, it) })
                                 .heightIn(min = 32.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Checkbox(row.selected, null, colors = CheckboxDefaults.colors(checkedColor = tint(row.color)))
+                                Checkbox(row.selected, null, colors = CheckboxDefaults.colors(checkedColor = tint(row)))
                                 Text(row.name, style = MaterialTheme.typography.bodyMedium)
                             }
                         }

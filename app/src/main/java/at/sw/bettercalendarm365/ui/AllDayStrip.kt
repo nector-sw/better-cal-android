@@ -49,7 +49,7 @@ internal fun slotTimeLabel(entry: Entry, day: LocalDate, zone: ZoneId, until: St
                 for (bar in lanes.getValue(lane)) {
                     if (bar.from > next) Spacer(Modifier.weight((bar.from - next).toFloat()))
                     Row(Modifier.weight((bar.to - bar.from + 1).toFloat()).padding(1.dp)
-                        .clip(RoundedCornerShape(4.dp)).background(tint(bar.entry.color))
+                        .clip(RoundedCornerShape(4.dp)).background(tint(bar.entry))
                         .clickable { open(bar.entry) }.padding(horizontal = 3.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         val style = MaterialTheme.typography.labelSmall

@@ -235,6 +235,30 @@ class CalendarRepository(
             }
         }
 
+    internal suspend fun cacheMonthRange(calendar: CalendarRow, identity: String, window: DateWindow,
+        previous: DateWindow?): Boolean {
+        var fetched = false
+        perform(calendar.accountKey) { account ->
+            if (!online() || account.msalId != identity || account.state == AccountState.SIGN_IN_NEEDED) return@perform
+            val key = calendar.accountKey
+            val id = calendar.id
+            val target = dao.snapshot(key).find { it.id == id && it.selected } ?: return@perform
+            val events = db.events()
+            val session = Session(account)
+            for (range in missingMonthRanges(window, events.state(key, id), previous)) {
+                val rows = session.read { graph.calendarView(it, target, range) }
+                db.withTransaction {
+                    if (dao.isSelected(key, id)) {
+                        events.deleteRange(key, id, range.first.toString(), range.until.toString(), range.start.toEpochMilli(), range.end.toEpochMilli())
+                        events.put(rows)
+                    }
+                }
+            }
+            fetched = true
+        }
+        return fetched
+    }
+
     suspend fun loadEvent(calendar: CalendarRow, id: String): Event = eventOperation(calendar) { session, target ->
         session.read { graph.event(it, target, id) }
     }

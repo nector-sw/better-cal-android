@@ -1,6 +1,7 @@
 package at.sw.bettercalendarm365.ui
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.room.Room
@@ -119,20 +120,55 @@ class LayoutInteractionTest {
         }
     }
 
+    @Test fun continuousMonthReportsItsTitleJumpsToTodayAndRefreshesFromWeekdays() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as CalendarApplication
+        Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
+            val repo = CalendarRepository(db, app.auth, GraphClient())
+            var calls = 0
+            compose.setContent { CalendarHome(repo, emptyList(), false, { calls++ }, {}, {}, clock = clock) }
+            navigate("Month")
+            val list = compose.onNode(hasScrollToIndexAction())
+            list.performScrollToIndex(135)
+            compose.onNodeWithText("June 2027").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Today").performClick()
+            compose.onNodeWithText("December 2026").assertIsDisplayed()
+            compose.onNodeWithText("30").assertIsDisplayed()
+            compose.onNodeWithText("December 2026").performClick()
+            compose.onNode((hasContentDescription("December 30", substring = true) or hasText("December 30", substring = true))
+                and hasClickAction()).performClick()
+            compose.onNodeWithText("OK").performClick()
+            compose.onNodeWithText("January 2027").assertIsDisplayed()
+            compose.onNodeWithText("Sun").performTouchInput {
+                swipe(center, center.copy(y = center.y + 250.dp.toPx()))
+            }
+            compose.runOnIdle { assertEquals(1, calls) }
+        }
+    }
+
     @Test fun swipeMovesOnePeriodAcrossCalendarViewsAndTodayResetsIt() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
             db.columns().save(0, "One", emptySet(), "Default")
             db.columns().save(null, "Two", emptySet(), "Default")
             val repo = CalendarRepository(db, app.auth, GraphClient())
-            compose.setContent { CalendarHome(repo, emptyList(), false, {}, {}, {}, clock = clock) }
+            compose.setContent {
+                val settings = rememberUiSettings()
+                LaunchedEffect(settings) { settings.scrollMonths(false) }
+                CalendarHome(repo, emptyList(), false, {}, {}, {}, settings = settings, clock = clock)
+            }
             val today = java.time.LocalDate.now(clock)
             for ((view, next) in listOf(CalendarView.Day to today.plusDays(1), CalendarView.Week to today.plusWeeks(1),
                 CalendarView.Month to today.plusMonths(1))) {
                 navigate(view.name)
                 val header = periodTitle(view, today, java.util.Locale.US)
                 compose.waitUntilExactlyOneExists(hasText(header), 5000)
-                compose.onNodeWithTag("calendar-content").performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
+                val content = compose.onNodeWithTag("calendar-content")
+                if (view == CalendarView.Week) {
+                    // With two columns the first swipe reveals the rest of the current week.
+                    content.performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f, durationMillis = 600) }
+                    compose.onNodeWithText(header).assertIsDisplayed()
+                }
+                content.performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
                 compose.onNodeWithText(periodTitle(view, next, java.util.Locale.US)).assertIsDisplayed()
                 compose.onNodeWithContentDescription("Today").performClick()
                 compose.onNodeWithText(header).assertIsDisplayed()
@@ -145,7 +181,11 @@ class LayoutInteractionTest {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
             val repo = CalendarRepository(db, app.auth, GraphClient())
-            compose.setContent { CalendarHome(repo, emptyList(), false, {}, {}, {}, clock = clock) }
+            compose.setContent {
+                val settings = rememberUiSettings()
+                LaunchedEffect(settings) { settings.scrollMonths(false) }
+                CalendarHome(repo, emptyList(), false, {}, {}, {}, settings = settings, clock = clock)
+            }
             navigate("Month")
             compose.onNodeWithText("15").performTouchInput { longClick() }
             compose.onNodeWithText("New all-day event").performClick()

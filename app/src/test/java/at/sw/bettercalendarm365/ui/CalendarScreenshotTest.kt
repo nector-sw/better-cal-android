@@ -1,13 +1,17 @@
 package at.sw.bettercalendarm365.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
 import at.sw.bettercalendarm365.data.*
@@ -89,7 +93,14 @@ class CalendarScreenshotTest {
                 }
                 val ids = columns.take(2).map { it.column.id }.toSet()
                 val view = when (screen) { "agenda" -> CalendarView.Agenda; "week" -> CalendarView.Week; else -> CalendarView.Month }
-                CalendarFrame(view, today, now, false, {}, {}, {}, {},
+                val clock = if (view == CalendarView.Month) MonthFixture.now else now
+                val date = when {
+                    screen == "month-paged" -> MonthFixture.first.plusDays(1)
+                    view == CalendarView.Month -> MonthFixture.first
+                    else -> today
+                }
+                var heading by remember { mutableStateOf(YearMonth.from(date)) }
+                CalendarFrame(view, date, clock, false, {}, {}, {}, {}, titleMonth = heading,
                     mode = if (screen == "month-dock") CalendarLayoutMode.Dock else CalendarLayoutMode.Top,
                     drawer = {
                         AppDrawer(view, "heute 10:10", true, false, {}, {}, listOf(Account("lab", "Labor", "", "lab.example",
@@ -103,7 +114,8 @@ class CalendarScreenshotTest {
                         CalendarView.Agenda -> AgendaView(rows + row("Projektwoche", -1, 8, 3 * 1440),
                             window.copy(first = today), {}, now = now)
                         CalendarView.Week -> TimeGrid(rows + row("Projektwoche", 3, 10, 5 * 1440), today.minusDays(1), 7, now, {})
-                        else -> MonthView(rows, today, now) {}
+                        else -> MonthView(MonthFixture.rows, date, clock, continuous = screen != "month-paged",
+                            onVisibleMonth = { heading = it }) {}
                     }
                 }
             }
@@ -113,6 +125,9 @@ class CalendarScreenshotTest {
     private fun capture(screen: String, dark: Boolean) {
         compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
         if (screen == "drawer") compose.onNodeWithContentDescription("Menü").performClick()
+        if (screen == "month") compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipe(center, center - Offset(0f, 29f), durationMillis = 600)
+        }
         val mode = if (dark) "dark" else "light"
         (if (screen in listOf("confirmation", "series")) compose.onNode(isDialog()) else compose.onRoot()).captureRoboImage("$screen-de-$mode.png")
     }
@@ -141,6 +156,8 @@ class CalendarScreenshotTest {
     @Test fun weekDark() = capture("week", true)
     @Test fun monthLight() = capture("month", false)
     @Test fun monthDark() = capture("month", true)
+    @Test fun monthPagedLight() = capture("month-paged", false)
+    @Test fun monthPagedDark() = capture("month-paged", true)
     @Test fun detailLight() = capture("detail", false)
     @Test fun detailDark() = capture("detail", true)
     @Test fun searchLight() = capture("search", false)

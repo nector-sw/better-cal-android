@@ -33,7 +33,7 @@ internal fun initials(name: String) = name.trim().split(Regex("\\s+")).take(2).j
                         Row(Modifier.toggleable(checked, role = Role.Checkbox, onValueChange = { toggle(column.column.id) })
                             .semantics { contentDescription = column.column.name }.heightIn(min = 32.dp).padding(horizontal = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            members.take(3).forEach { Spacer(Modifier.size(6.dp).background(tint(it.color), CircleShape)) }
+                            members.take(3).forEach { Spacer(Modifier.size(6.dp).background(tint(it), CircleShape)) }
                             Text(person?.let { initials(it.name) } ?: column.column.name, style = MaterialTheme.typography.labelMedium)
                         }
                     }

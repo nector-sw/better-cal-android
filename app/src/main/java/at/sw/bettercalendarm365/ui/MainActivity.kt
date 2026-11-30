@@ -88,10 +88,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             CalendarTheme {
                 CalendarApp(app.repository, actions) { account -> app.auth.interactive(this, account) }
-                linkedEvents.forEachIndexed { index, address ->
-                    key(index, address) {
-                        LinkedEvent(app.repository, address) {
-                            if (linkedEvents.getOrNull(index) == address) linkedEvents.removeAt(index)
+                if (linkedEvents.isNotEmpty()) CalendarColors(app.repository) {
+                    linkedEvents.forEachIndexed { index, address ->
+                        key(index, address) {
+                            LinkedEvent(app.repository, address) {
+                                if (linkedEvents.getOrNull(index) == address) linkedEvents.removeAt(index)
+                            }
                         }
                     }
                 }
@@ -112,6 +114,11 @@ internal val LocalPageInAppBar = compositionLocalOf { false }
 
 @Composable
 internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions,
+    signIn: suspend (Account) -> at.sw.bettercalendarm365.auth.Identity) {
+    CalendarColors(repository) { CalendarAppContent(repository, actions, signIn) }
+}
+
+@Composable private fun CalendarAppContent(repository: CalendarRepository, actions: AccountActions,
     signIn: suspend (Account) -> at.sw.bettercalendarm365.auth.Identity) {
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
     AskForReminders(accounts.any { it.state == AccountState.SIGNED_IN })

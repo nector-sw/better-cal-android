@@ -11,12 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import at.sw.bettercalendarm365.R
@@ -30,15 +31,17 @@ internal val hourFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = FormatStyle.MEDIUM): String =
     DateTimeFormatter.ofLocalizedDate(style).withLocale(locale).format(day)
 
-@Composable internal fun tint(value: String?): Color = calendarTint(value) ?: MaterialTheme.colorScheme.primary
-
 internal fun calendarTint(value: String?): Color? {
     val rgb = when (value?.lowercase(Locale.ROOT)) {
-        "lightblue" -> "#4296cd"; "lightgreen" -> "#45a575"; "lightorange" -> "#dc8848"
-        "lightgray" -> "#909aa7"; "lightyellow" -> "#cab14c"; "lightteal" -> "#38a7aa"
-        "lightpink" -> "#cf79aa"; "lightbrown" -> "#aa805e"; "lightred" -> "#d56f6f"
+        "lightblue" -> "#2f7fd8"; "lightgreen" -> "#2e9d4f"; "lightorange" -> "#e07b1f"
+        "lightgray" -> "#7a828f"; "lightyellow" -> "#b8960b"; "lightteal" -> "#14988f"
+        "lightpink" -> "#d0498f"; "lightbrown" -> "#94643c"; "lightred" -> "#d23f3f"
         "maxcolor", "auto", null -> return null
         else -> value
+    }
+    if (rgb.startsWith("#") && rgb.length == 7) {
+        val hex = rgb.drop(1)
+        return if (hex.all { it.digitToIntOrNull(16) != null }) Color(0xff000000.toInt() or hex.toInt(16)) else null
     }
     return runCatching { Color(android.graphics.Color.parseColor(rgb)) }.getOrNull()
 }
@@ -58,7 +61,7 @@ internal fun calendarTint(value: String?): Color? {
     val meta = if (withDate) dateLabel(from.toLocalDate(), LocalConfiguration.current.locales[0]) + " · " + time else time
     Row(Modifier.fillMaxWidth().clickable { open(row) }.padding(horizontal = 16.dp, vertical = 9.dp)
         .height(IntrinsicSize.Min)) {
-        Spacer(Modifier.width(4.dp).fillMaxHeight().background(tint(row.color), RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(4.dp).fillMaxHeight().background(tint(row), RoundedCornerShape(4.dp)))
         Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Text(title(event), style = MaterialTheme.typography.titleMedium)
@@ -178,53 +181,24 @@ internal fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): M
 }
 
 @Composable internal fun Chip(entry: Entry, modifier: Modifier, open: (Entry) -> Unit, timed: Boolean = false,
-    showTime: Boolean = true, zone: ZoneId = ZoneId.systemDefault(), timeLabel: String? = null) {
-    val color = tint(entry.color)
-    Row(modifier.padding(1.dp).clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = .22f))
-        .clickable { open(entry) }) {
-        Column(Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) {
+    showTime: Boolean = true, zone: ZoneId = ZoneId.systemDefault(), compact: Boolean = false,
+    onLongClick: (() -> Unit)? = null, timeLabel: String? = null) {
+    val markers = chipMarkers(entry.event)
+    val color = tint(entry)
+    val decoration = if (markers.strike) TextDecoration.LineThrough else null
+    Row(modifier.padding(1.dp).alpha(if (markers.faded) .62f else 1f)
+        .clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = .22f))
+        .combinedClickable(onClick = { open(entry) }, onLongClick = onLongClick)) {
+        Column(Modifier.padding(horizontal = if (compact) 1.dp else 3.dp, vertical = if (compact) 0.dp else 1.dp)) {
             if (timed && showTime) Text(timeLabel ?: entry.event.start(zone).format(hourFormat), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
-            Text(title(entry.event), style = MaterialTheme.typography.labelSmall,
-                maxLines = if (timed && showTime) 2 else 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable internal fun MonthView(rows: List<Entry>, anchor: LocalDate, now: ZonedDateTime, createDay: ((LocalDate) -> Unit)? = null, choose: (LocalDate) -> Unit) {
-    val locale = LocalConfiguration.current.locales[0]
-    val month = anchor.withDayOfMonth(1)
-    val first = weekStart(month, locale)
-    val weeks = ((month.lengthOfMonth() + month.toEpochDay() - first.toEpochDay() + 6) / 7).toInt()
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth()) {
-            repeat(7) {
-                Text(first.plusDays(it.toLong()).format(DateTimeFormatter.ofPattern("EEE", locale)),
-                    Modifier.weight(1f).padding(4.dp), style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        BoxWithConstraints {
-            val minWeekHeight = with(LocalDensity.current) { 72.sp.toDp() }.coerceAtLeast(72.dp)
-            val height = maxOf(maxHeight, (minWeekHeight + 1.dp) * weeks)
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).height(height)) {
-                repeat(weeks) { week ->
-                    HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().weight(1f)) {
-                        repeat(7) { column ->
-                            val date = first.plusDays((week * 7 + column).toLong())
-                            val dayRows = onDay(rows, date, now.zone)
-                            Column(Modifier.weight(1f).fillMaxHeight().combinedClickable(onLongClick = createDay?.let { { it(date) } }, onClick = { choose(date) }).padding(2.dp)) {
-                                val today = date == now.toLocalDate()
-                                Text(date.dayOfMonth.toString(), Modifier.padding(3.dp), fontWeight = if (today) FontWeight.Bold else null,
-                                    color = when { today -> MaterialTheme.colorScheme.primary
-                                        date.month != month.month -> MaterialTheme.colorScheme.outline
-                                        else -> MaterialTheme.colorScheme.onSurface })
-                                dayRows.take(3).forEach { Chip(it, Modifier.fillMaxWidth(), { choose(date) }) }
-                                if (dayRows.size > 3) Text(stringResource(R.string.more_events, dayRows.size - 3),
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (markers.online) MeetingIcon()
+                Text(chipLabel(entry.event, markers, zone, compact), style = MaterialTheme.typography.labelSmall,
+                    fontSize = if (compact) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
+                    lineHeight = if (compact) 13.sp else MaterialTheme.typography.labelSmall.lineHeight,
+                    letterSpacing = if (compact) 0.sp else MaterialTheme.typography.labelSmall.letterSpacing,
+                    textDecoration = decoration, softWrap = !compact, maxLines = if (timed && showTime) 2 else 1,
+                    overflow = if (compact) TextOverflow.Clip else TextOverflow.Ellipsis)
             }
         }
     }

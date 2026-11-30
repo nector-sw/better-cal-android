@@ -30,9 +30,8 @@ import java.util.Locale
         val keys = c.keys
         rows.filter { it.event.accountId to it.event.calendarId in keys }
     } }
-    val colors = remember(columns, rows, calendarColors) {
-        val byKey = rows.associate { (it.event.accountId to it.event.calendarId) to it.color } + calendarColors
-        columns.map { column -> column.keys.take(3).map { byKey[it] } }
+    val colors = remember(rows, calendarColors) {
+        rows.associate { (it.event.accountId to it.event.calendarId) to it.color } + calendarColors
     }
     val horizontal = rememberScrollState()
     val density = LocalDensity.current
@@ -60,8 +59,8 @@ import java.util.Locale
                             .padding(horizontal = 4.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall,
                             color = if (day == now.toLocalDate()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         Row {
-                            columns.forEachIndexed { index, selection ->
-                                ColumnHeader(selection.column, width, colors[index], week, edit)
+                            columns.forEach { selection ->
+                                ColumnHeader(selection, width, colors, week, edit)
                             }
                         }
                     }
@@ -105,14 +104,15 @@ import java.util.Locale
     }
 }
 
-@Composable private fun ColumnHeader(column: CalendarColumn, width: Dp, colors: List<String?>, week: Boolean,
+@Composable private fun ColumnHeader(selection: ColumnSelection, width: Dp, colors: Map<Pair<String, String>, String?>, week: Boolean,
     edit: ((Long) -> Unit)?) {
+    val column = selection.column
     val editLabel = stringResource(R.string.edit_column)
     val action = if (edit == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = editLabel) { edit(column.id) }
     Row(Modifier.width(width).then(action).padding(horizontal = 2.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (week) colors.take(if (width < 64.dp) 1 else 3).forEach {
-            Spacer(Modifier.size(5.dp).background(tint(it), CircleShape))
+        if (week) selection.keys.take(if (width < 64.dp) 1 else 3).forEach {
+            Spacer(Modifier.size(5.dp).background(tint(colors[it], it), CircleShape))
         }
         Text(if (!week && edit != null) column.name + " ▾" else column.name, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = if (week) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge)

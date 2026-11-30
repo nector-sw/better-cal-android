@@ -29,7 +29,7 @@ import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 
 @Composable private fun CalendarDot(row: CalendarRow) {
-    Spacer(Modifier.size(9.dp).background(tint(row.color), CircleShape))
+    Spacer(Modifier.size(9.dp).background(tint(row), CircleShape))
 }
 
 @Composable internal fun ColumnBar(columns: List<ColumnSelection>, calendars: List<CalendarRow>, visible: Set<Long>,
@@ -39,7 +39,7 @@ import at.sw.bettercalendarm365.data.*
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         CompactChip(pick, tonal = true) {
-            Spacer(Modifier.size(8.dp).background(tint(selected.firstOrNull()?.color), CircleShape))
+            Spacer(Modifier.size(8.dp).background(selected.firstOrNull()?.let { tint(it) } ?: MaterialTheme.colorScheme.primary, CircleShape))
             Text(stringResource(R.string.calendar_count, selected.size) + " ▾")
         }
         Box(Modifier.weight(1f)) {

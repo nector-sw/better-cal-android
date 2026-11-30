@@ -1,6 +1,8 @@
 package at.sw.bettercalendarm365.ui
 
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.CompositionLocalProvider
+import at.sw.bettercalendarm365.R
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,11 +29,16 @@ class AccountScreenshotTest {
         compose.setContent {
             CalendarTheme(dark = dark, dynamic = false) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (form) AddAccount {} else AccountList(
-                        listOf(Account("one", "Arbeit", "", "work.example", upn = "test@work.example",
-                            state = AccountState.SIGNED_IN, msalId = "fixture"),
-                            Account("two", "Projekt", "", "lab.example")),
-                        busy = false, add = {}, action = { _, _ -> })
+                    Column {
+                        SubScreenBar(if (form) R.string.add_account else R.string.accounts) {}
+                        CompositionLocalProvider(LocalPageInAppBar provides true) {
+                            if (form) AddAccount {} else AccountList(
+                                listOf(Account("one", "Arbeit", "", "work.example", upn = "test@work.example",
+                                    state = AccountState.SIGNED_IN, msalId = "fixture"),
+                                    Account("two", "Projekt", "", "lab.example")),
+                                busy = false, add = {}, action = { _, _ -> })
+                        }
+                    }
                 }
             }
         }

@@ -6,9 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
 import at.sw.bettercalendarm365.data.*
+import at.sw.bettercalendarm365.R
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.*
 import kotlinx.serialization.json.Json
@@ -75,11 +78,27 @@ class CalendarScreenshotTest {
             "search", "empty" -> SearchResults(if (screen == "search") "Projekt" else "Exkursion", {}, false, {},
                 if (screen == "search") listOf(workshop, rows.last()) else emptyList(), now, window, true,
                 true, false, false, {}, {}, {}, extend = {})
+            "settings" -> Column { SubScreenBar(R.string.settings) {}; SettingsScreen() }
             else -> {
+                val calendars = listOf(CalendarRow("lab", "team", "Projektteam", "#388b79", true, true, true),
+                    CalendarRow("lab", "studio", "Werkstatt", "#ce7935", true, false, true, hasExternalOwner = true),
+                    personCalendar("lab", Contact("planung@lab.example", "Planung West")))
+                val columns = calendars.mapIndexed { i, c ->
+                    val id = i + 1L
+                    ColumnSelection(CalendarColumn(id, listOf("Ich", "Team", "Planung West")[i], i), listOf(ColumnMember(id, c.accountKey, c.id)))
+                }
+                val ids = columns.take(2).map { it.column.id }.toSet()
                 val view = when (screen) { "agenda" -> CalendarView.Agenda; "week" -> CalendarView.Week; else -> CalendarView.Month }
-                CalendarFrame(view, today, now, true, "12.05.2026 10:10", false, false, {}, {}, {}, {}, {}, {}, {}, columnBar = {
-                    ColumnBar(emptyList(), emptyList(), null, false, {}, {}, {})
-                }) {
+                CalendarFrame(view, today, now, false, {}, {}, {}, {},
+                    mode = if (screen == "month-dock") CalendarLayoutMode.Dock else CalendarLayoutMode.Top,
+                    drawer = {
+                        AppDrawer(view, "heute 10:10", true, false, {}, {}, listOf(Account("lab", "Labor", "", "lab.example",
+                            upn = "team@lab.example"), Account("studio", "Atelier", "", "studio.example")),
+                            calendars, { _, _ -> }, columns, ids, {}, {}, {}, listOf(R.string.people_section, R.string.free_busy,
+                                R.string.reminders, R.string.accounts, R.string.diagnostics, R.string.settings).map { it to {} })
+                    },
+                    columnBar = { ColumnBar(columns, calendars, ids, {}, {}, {}, {}) },
+                    dock = { ColumnDock(columns, calendars, ids, {}, {}, {}, {}) }) {
                     when (view) {
                         CalendarView.Agenda -> AgendaView(rows + row("Projektwoche", -1, 8, 3 * 1440),
                             window.copy(first = today), {}, now = now)
@@ -93,10 +112,17 @@ class CalendarScreenshotTest {
 
     private fun capture(screen: String, dark: Boolean) {
         compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
+        if (screen == "drawer") compose.onNodeWithContentDescription("Menü").performClick()
         val mode = if (dark) "dark" else "light"
         (if (screen in listOf("confirmation", "series")) compose.onNode(isDialog()) else compose.onRoot()).captureRoboImage("$screen-de-$mode.png")
     }
 
+    @Test fun dockDark() = capture("month-dock", true)
+    @Test fun dockLight() = capture("month-dock", false)
+    @Test fun drawerDark() = capture("drawer", true)
+    @Test fun drawerLight() = capture("drawer", false)
+    @Test fun settingsDark() = capture("settings", true)
+    @Test fun settingsLight() = capture("settings", false)
     @Test fun responseDark() = capture("rsvp", true)
     @Test fun responseLight() = capture("rsvp", false)
     @Test fun confirmationDark() = capture("confirmation", true)

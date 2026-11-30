@@ -100,7 +100,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS, COLUMNS, FREE_BUSY }
+private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS, COLUMNS, FREE_BUSY, PEOPLE, SETTINGS, REMINDERS }
+
+internal val LocalPageInAppBar = compositionLocalOf { false }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun SubScreenBar(title: Int, back: () -> Unit) {
+    TopAppBar(title = { Text(stringResource(title)) }, navigationIcon = { ChromeButton(R.string.back, back) },
+        windowInsets = WindowInsets(0))
+}
 
 @Composable
 internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions,
@@ -111,70 +119,103 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
     var key by rememberSaveable { mutableStateOf("") }
     var person by rememberSaveable { mutableStateOf<String?>(null) }
     var fromPerson by rememberSaveable { mutableStateOf(false) }
+    val settings = rememberUiSettings()
+    var peopleOrigin by rememberSaveable { mutableStateOf(false) }
     val back = {
         screen = if (screen == Screen.ADD || screen == Screen.CALENDARS) Screen.ACCOUNTS
-            else if (screen == Screen.FREE_BUSY && fromPerson) Screen.CALENDARS else Screen.HOME
+            else if (screen == Screen.FREE_BUSY && fromPerson) (if (peopleOrigin) Screen.PEOPLE else Screen.CALENDARS) else Screen.HOME
     }
     BackHandler(screen != Screen.HOME, onBack = back)
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().imePadding()) {
-            if (screen != Screen.HOME) TextButton(onClick = back) { Text(stringResource(R.string.back)) }
-            if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val title = when (screen) {
+                Screen.HOME -> null
+                Screen.SETTINGS -> R.string.settings
+                Screen.REMINDERS -> R.string.reminders
+                Screen.PEOPLE -> R.string.people_section
+                Screen.ACCOUNTS -> R.string.accounts
+                Screen.ADD -> R.string.add_account
+                Screen.CALENDARS -> R.string.calendars
+                Screen.DIAGNOSTICS -> R.string.diagnostics
+                Screen.COLUMNS -> R.string.columns
+                Screen.FREE_BUSY -> R.string.free_busy
+            }
+            if (title != null) SubScreenBar(title, back)
+            if (actions.busy && screen != Screen.HOME) LinearProgressIndicator(Modifier.fillMaxWidth())
             CalendarHome(repository, accounts, actions.busy,
                 refresh = { actions.run { repository.sync() } },
                 accountsPage = { screen = Screen.ACCOUNTS }, diagnostics = { screen = Screen.DIAGNOSTICS },
-                visible = screen == Screen.HOME, actionScope = actions.viewModelScope, columnsPage = { screen = Screen.COLUMNS }, freeBusy = {
+                settings = settings, settingsPage = { screen = Screen.SETTINGS }, remindersPage = { screen = Screen.REMINDERS },
+                selectCalendar = { row, value -> actions.selectCalendar(repository, row.accountKey, row.id, value) },
+                peoplePage = {
+                    key = accounts.firstOrNull { it.msalId != null }?.key.orEmpty()
+                    peopleOrigin = true
+                    screen = Screen.PEOPLE
+                }, visible = screen == Screen.HOME, actionScope = actions.viewModelScope, columnsPage = { screen = Screen.COLUMNS }, freeBusy = {
                     key = accounts.firstOrNull { it.msalId != null }?.key.orEmpty()
                     person = null; fromPerson = false; screen = Screen.FREE_BUSY
                 })
-            when (screen) {
-                Screen.HOME -> Unit
-                Screen.ACCOUNTS -> AccountList(accounts, actions.busy, { screen = Screen.ADD }) { action, account ->
-                    when (action) {
-                        Action.SIGN_IN -> actions.run { repository.signIn(account.key, signIn) }
-                        Action.SIGN_OUT -> actions.run { repository.signOut(account.key) }
-                        Action.REFRESH -> actions.run { repository.refresh(account.key) }
-                        Action.REMOVE -> actions.run { repository.remove(account.key) }
-                        Action.CALENDARS -> { key = account.key; screen = Screen.CALENDARS }
+            CompositionLocalProvider(LocalPageInAppBar provides true) {
+                when (screen) {
+                    Screen.HOME -> Unit
+                    Screen.SETTINGS -> SettingsScreen(settings) { SyncSettingsSection(repository) }
+                    Screen.REMINDERS -> Page(stringResource(R.string.reminders)) { ReminderSettings() }
+                    Screen.PEOPLE -> {
+                        val signed = accounts.filter { it.msalId != null }
+                        if (signed.size > 1) ScrollableAccounts(signed, key) { key = it }
+                        signed.find { it.key == key }?.let { account ->
+                            Calendars(repository, actions, account, peopleOnly = true) { address ->
+                                person = address; fromPerson = true; screen = Screen.FREE_BUSY
+                            }
+                        } ?: Text(stringResource(R.string.sign_in_needed), Modifier.padding(16.dp))
                     }
-                }
-                Screen.ADD -> AddAccount { input ->
-                    actions.run { repository.add(input) }
-                    screen = Screen.ACCOUNTS
-                }
-                Screen.CALENDARS -> accounts.find { it.key == key }?.let { account ->
-                    Calendars(repository, actions, account) { address ->
-                        person = address; fromPerson = true; screen = Screen.FREE_BUSY
+                    Screen.ACCOUNTS -> AccountList(accounts, actions.busy, { screen = Screen.ADD }) { action, account ->
+                        when (action) {
+                            Action.SIGN_IN -> actions.run { repository.signIn(account.key, signIn) }
+                            Action.SIGN_OUT -> actions.run { repository.signOut(account.key) }
+                            Action.REFRESH -> actions.run { repository.refresh(account.key) }
+                            Action.REMOVE -> actions.run { repository.remove(account.key) }
+                            Action.CALENDARS -> { key = account.key; peopleOrigin = false; screen = Screen.CALENDARS }
+                        }
                     }
+                    Screen.ADD -> AddAccount { input ->
+                        actions.run { repository.add(input) }
+                        screen = Screen.ACCOUNTS
+                    }
+                    Screen.CALENDARS -> accounts.find { it.key == key }?.let { account ->
+                        Calendars(repository, actions, account) { address ->
+                            person = address; fromPerson = true; screen = Screen.FREE_BUSY
+                        }
+                    }
+                    Screen.COLUMNS -> {
+                        val columns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
+                        val calendars by repository.selectedCalendars.collectAsStateWithLifecycle(emptyList())
+                        ColumnsScreen(columns, calendars, accounts, { id, name, keys, default ->
+                            actions.run { repository.columns.save(id, name, keys, default) }
+                        }, { id, delta -> actions.run { repository.columns.move(id, delta) } },
+                            { id -> actions.run { repository.columns.delete(id) } })
+                    }
+                    Screen.FREE_BUSY -> {
+                        val signed = accounts.filter { it.msalId != null }
+                        if (signed.size > 1 && !fromPerson) ScrollableAccounts(signed, key) { key = it }
+                        if (signed.any { it.key == key }) FreeBusyScreen(repository, key, initialAddresses = listOfNotNull(person))
+                        else Text(stringResource(R.string.sign_in_needed), Modifier.padding(16.dp))
+                    }
+                    Screen.DIAGNOSTICS -> Diagnostics(accounts)
                 }
-                Screen.COLUMNS -> {
-                    val columns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
-                    val calendars by repository.selectedCalendars.collectAsStateWithLifecycle(emptyList())
-                    ColumnsScreen(columns, calendars, accounts, { id, name, keys, default ->
-                        actions.run { repository.columns.save(id, name, keys, default) }
-                    }, { id, delta -> actions.run { repository.columns.move(id, delta) } },
-                        { id -> actions.run { repository.columns.delete(id) } })
-                }
-                Screen.FREE_BUSY -> {
-                    val signed = accounts.filter { it.msalId != null }
-                    if (signed.size > 1 && !fromPerson) ScrollableAccounts(signed, key) { key = it }
-                    if (signed.any { it.key == key }) FreeBusyScreen(repository, key, initialAddresses = listOfNotNull(person))
-                    else Text(stringResource(R.string.sign_in_needed), Modifier.padding(16.dp))
-                }
-                Screen.DIAGNOSTICS -> Diagnostics(accounts)
             }
         }
     }
 }
 
 @Composable
-private fun Calendars(repository: CalendarRepository, actions: AccountActions, account: Account, freeBusy: (String) -> Unit) {
+private fun Calendars(repository: CalendarRepository, actions: AccountActions, account: Account, peopleOnly: Boolean = false, freeBusy: (String) -> Unit) {
     val key = account.key
     val rows by remember(key) { repository.calendars(key) }.collectAsStateWithLifecycle(emptyList())
     val states by repository.states.collectAsStateWithLifecycle(emptyList())
     val unavailable = states.filter { it.accountId == key && it.freeBusyUnavailable }.map { it.calendarId }.toSet()
     var adding by rememberSaveable(key) { mutableStateOf(false) }
-    PeopleCalendars(account.label, rows, { adding = true }, { row, selected ->
+    PeopleCalendars(account.label, if (peopleOnly) rows.filter { it.isPerson } else rows, { adding = true }, { row, selected ->
         actions.selectCalendar(repository, key, row.id, selected)
     }, { freeBusy(it.personAddress) }, { actions.run { repository.removePerson(key, it.id) } }, unavailable)
     if (adding) {
@@ -196,7 +237,6 @@ internal fun Diagnostics(accounts: List<Account>) {
     val locale = LocalConfiguration.current.locales[0]
     Page(stringResource(R.string.diagnostics)) {
         Text(stringResource(R.string.version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
-        ReminderSettings()
         accounts.forEach { account ->
             HorizontalDivider()
             Text(account.label, style = MaterialTheme.typography.titleLarge)

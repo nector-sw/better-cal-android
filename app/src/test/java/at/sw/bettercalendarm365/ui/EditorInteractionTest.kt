@@ -61,7 +61,8 @@ class EditorInteractionTest {
                 include: (Event) -> Boolean) = listOf(latest)
         }
         val repository = CalendarRepository(db, auth, graph)
-        compose.setContent { CalendarHome(repository, listOf(account), false, {}, {}, {}) }
+        val actions = AccountActions()
+        compose.setContent { CalendarApp(repository, actions) { error("Unexpected sign-in") } }
         compose.waitUntilExactlyOneExists(hasText("Workshop", substring = true), 5000)
     }
     // Dispose the Compose rule and its Room collectors before closing the database.
@@ -144,9 +145,9 @@ class EditorInteractionTest {
         }
         home()
         compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.onNodeWithText("Confirm before sending").assertIsOn().performClick()
-        compose.onNodeWithText("OK").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("New event").performClick()
         compose.waitUntilExactlyOneExists(hasText("Lab · Project"), 5000)
         compose.onNodeWithText("Lab · Project").performClick()
@@ -184,7 +185,8 @@ class EditorInteractionTest {
             db.columns().save(0, "First", setOf("a" to "c"), "Column")
             db.columns().save(null, "Second", setOf("a" to "room"), "Column")
         }
-        compose.onNodeWithText("Day").performClick()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Day").performScrollTo().performClick()
         val slots = hasTestTag("slots-${LocalDate.now()}")
         compose.waitUntilNodeCount(slots, 2, 5000)
         compose.onAllNodes(slots)[1].performTouchInput { longClick(androidx.compose.ui.geometry.Offset(centerX, 40f)) }

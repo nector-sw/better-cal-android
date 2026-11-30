@@ -71,8 +71,8 @@ class CalendarInteractionTest {
             compose.waitUntilExactlyOneExists(hasText("Workshop") and hasText("09:00"), 5000)
             compose.onNodeWithText("Workshop").assertIsDisplayed()
             compose.onNodeWithContentDescription("Menu").performClick()
-            compose.onNodeWithText("Accounts").performClick()
-            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Accounts").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Back").performClick()
             compose.runOnIdle { dispatcher.onBackPressed() }
             input.assertTextContains("resume")
             compose.onNodeWithText("Workshop").assertIsDisplayed()
@@ -93,20 +93,22 @@ class CalendarInteractionTest {
                 dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
                 CalendarApp(repo, actions) { error("Unexpected sign-in") }
             }
-            compose.onNodeWithText("Month").performClick()
-            compose.onNodeWithContentDescription("Next").performClick()
+            compose.onNodeWithContentDescription("Menu").performClick()
+            compose.onNodeWithText("Month").performScrollTo().performClick()
+            compose.waitUntilExactlyOneExists(hasText("15"), 5000)
+            compose.onNodeWithTag("calendar-content").performTouchInput { swipeLeft(startX = width * .8f, endX = width * .2f) }
             compose.onNodeWithText("15").performClick()
             val date = LocalDate.now().plusMonths(1).withDayOfMonth(15)
-            val heading = dateLabel(date, java.util.Locale.US)
+            val heading = periodTitle(CalendarView.Day, date, java.util.Locale.US)
             for (screen in listOf("Accounts", "Diagnostics")) {
                 compose.onNodeWithContentDescription("Menu").performClick()
-                compose.onNodeWithText(screen).performClick()
-                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithText(screen).performScrollTo().performClick()
+                compose.onNodeWithContentDescription("Back").performClick()
                 compose.onNodeWithText(heading).assertIsDisplayed()
-                compose.onNodeWithText("Day").assertIsSelected()
+                compose.onNodeWithText("Day").assertIsDisplayed()
             }
             compose.runOnIdle { dispatcher.onBackPressed() }
-            compose.onNodeWithText("Month").assertIsSelected()
+            compose.onNodeWithText("Month").assertIsDisplayed()
             compose.onNodeWithText(date.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.US))).assertIsDisplayed()
         } finally { db.close() }
     }
@@ -182,6 +184,7 @@ class CalendarInteractionTest {
             list.performScrollToIndex(19)
             checkDetail(compose.onNodeWithText("Slot 19"))
             for (view in listOf("Day", "Week")) {
+                compose.onNodeWithContentDescription("Menu").performClick()
                 compose.onNodeWithText(view).performClick()
                 val late = compose.onNodeWithText("Slot 20")
                 compose.waitUntilExactlyOneExists(hasText("Slot 20"), 5000)

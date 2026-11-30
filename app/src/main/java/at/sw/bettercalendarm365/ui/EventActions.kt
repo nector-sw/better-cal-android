@@ -22,14 +22,14 @@ import kotlinx.coroutines.*
 @Composable internal fun editorPrefs(): SharedPreferences =
     LocalContext.current.getSharedPreferences("event-editor", Context.MODE_PRIVATE)
 
-private class WriteState(val scope: CoroutineScope, val prefs: SharedPreferences, val fallback: String, val offline: String) {
+private class WriteState(val scope: CoroutineScope, val prefs: SharedPreferences, val settings: UiSettings, val fallback: String, val offline: String) {
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var outgoing by mutableStateOf<EventWrite?>(null)
     private var decision: CompletableDeferred<Boolean>? = null
 
     suspend fun confirm(write: EventWrite): Boolean {
-        if (!prefs.getBoolean("confirm", true)) return true
+        if (!settings.confirm) return true
         val result = CompletableDeferred<Boolean>()
         decision = result
         outgoing = write
@@ -54,7 +54,8 @@ private class WriteState(val scope: CoroutineScope, val prefs: SharedPreferences
     val prefs = editorPrefs()
     val fallback = stringResource(R.string.write_error)
     val offline = stringResource(R.string.offline_write)
-    val state = remember { WriteState(scope, prefs, fallback, offline) }
+    val settings = rememberUiSettings()
+    val state = remember { WriteState(scope, prefs, settings, fallback, offline) }
     state.outgoing?.let { ConfirmOutgoing(it, state::decide) }
     return state
 }
@@ -92,7 +93,7 @@ internal fun replyLabel(reply: Reply) = when (reply) {
 }
 
 @Composable internal fun EditorRoute(repository: CalendarRepository, start: LocalDateTime, original: Event?, online: Boolean,
-    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null, preferredCalendar: Pair<String, String>? = null) {
+    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null, preferredCalendar: Pair<String, String>? = null, initialAllDay: Boolean = false) {
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
     val targets by repository.writableCalendars.collectAsStateWithLifecycle(emptyList())
     val state = writeState()
@@ -111,7 +112,12 @@ internal fun replyLabel(reply: Reply) = when (reply) {
         calendar?.let { remember(it.accountKey) { repository.attendeeContacts(it.accountKey) }.collectAsStateWithLifecycle(emptyList()).value }.orEmpty()
     }
     val zone = ZoneId.systemDefault()
-    val initial = rememberSaveable(original, start, zone) { original?.let { EventDraft.from(it, zone) } ?: EventDraft(start) }
+    val initial = rememberSaveable(original, start, zone, initialAllDay) {
+        original?.let { EventDraft.from(it, zone) } ?: if (initialAllDay) {
+            val midnight = start.toLocalDate().atStartOfDay()
+            EventDraft(midnight, midnight.plusDays(1), allDay = true)
+        } else EventDraft(start)
+    }
     BackHandler { if (!state.busy) back() }
     EventEditor(remaining ?: initial, baseline, calendar, accounts, targets, { chosen = it.accountKey to it.id }, contacts,
         online, state.busy, state.error, back, repository::freeBusy) { draft ->

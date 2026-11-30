@@ -18,7 +18,7 @@ import at.sw.bettercalendarm365.data.AccountState
 internal fun Page(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
+        if (!LocalPageInAppBar.current) Text(title, style = MaterialTheme.typography.headlineLarge)
         content()
     }
 }

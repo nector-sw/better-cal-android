@@ -35,7 +35,7 @@ class PeopleInteractionTest {
             compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
             fun menu(item: String) {
                 compose.onNodeWithContentDescription("Menu").performClick()
-                compose.onNodeWithText(item).performClick()
+                compose.onNodeWithText(item).performScrollTo().performClick()
             }
             menu("Accounts")
             compose.waitUntilExactlyOneExists(hasText("Calendars"), 5000)
@@ -47,8 +47,8 @@ class PeopleInteractionTest {
             compose.onNode(hasText("Add person") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntilExactlyOneExists(hasText("Büro"), 5000)
             assertTrue(repo.calendars("a").first().single { it.isPerson }.selected)
-            repeat(2) { compose.onNodeWithText("Back").performClick() }
-            menu("Columns")
+            repeat(2) { compose.onNodeWithContentDescription("Back").performClick() }
+            menu("Manage columns")
             compose.onNodeWithText("+ Column").performClick()
             compose.onNode(hasSetTextAction()).performTextInput("Design")
             compose.onNodeWithText("Büro").performClick()
@@ -74,11 +74,14 @@ class PeopleInteractionTest {
             db.columns().save(null, "Planning", setOf("a" to "two"), "Column")
             val actions = AccountActions()
             compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
-            compose.waitUntilExactlyOneExists(hasText("Studio"), 5000)
+            compose.waitUntilExactlyOneExists(hasText("Studio + Planning"), 5000)
             compose.onNodeWithText("Meeting one").assertIsDisplayed()
             compose.onNodeWithText("Meeting two").assertIsDisplayed()
-            compose.onNodeWithText("Meeting three").assertIsDisplayed()
-            compose.onNodeWithText("Planning").performClick()
+            compose.onNodeWithText("Meeting three").assertDoesNotExist()
+            compose.onNodeWithText("Studio + Planning").performClick()
+            compose.onNodeWithText("Studio").assertIsOn().performClick()
+            compose.onNodeWithText("Studio").assertIsOff()
+            compose.onNode(isPopup()).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
             compose.onNodeWithText("Meeting three").assertDoesNotExist()
             compose.onNodeWithText("Meeting one").assertDoesNotExist()
             compose.onNodeWithText("Meeting two").assertIsDisplayed()
@@ -87,7 +90,7 @@ class PeopleInteractionTest {
             compose.waitUntilExactlyOneExists(hasText("Meeting three"), 5000)
             compose.onNodeWithText("Show in calendar").performClick()
             compose.waitUntilExactlyOneExists(hasText("Meeting three"), 5000)
-            compose.onNodeWithText("Day").assertIsSelected()
+            compose.onNodeWithText("Day").assertIsDisplayed()
             compose.onNodeWithText("Meeting three").assertIsDisplayed()
             // The search target receives a temporary day column, without changing the persisted layout.
             assertEquals(2, db.columns().columns().first().size)

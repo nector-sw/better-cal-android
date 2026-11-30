@@ -110,12 +110,14 @@ class MigrationTest {
             it.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
             it.execSQL("INSERT INTO calendars VALUES ('a','c','Team',NULL,0,1,1)")
         }
-        helper.runMigrationsAndValidate(name, 7, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).use { db ->
-            db.query("SELECT selected, pendingClaims, groupId FROM calendars JOIN accounts ON key=accountKey").use {
+        helper.runMigrationsAndValidate(name, 8, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).use { db ->
+            db.query("SELECT selected, pendingClaims, groupId, grantedScopes, discoveryReport FROM calendars JOIN accounts ON key=accountKey").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))
                 assertTrue(it.isNull(1))
                 assertTrue(it.isNull(2))
+                assertTrue(it.isNull(3))
+                assertTrue(it.isNull(4))
             }
         }
     }

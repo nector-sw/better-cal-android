@@ -19,6 +19,8 @@ data class Account(
     val lastError: String? = null,
     val pendingClaims: String? = null,
     val mail: String? = null,
+    val grantedScopes: String? = null,
+    val discoveryReport: String? = null,
 )
 
 @Entity(tableName = "calendars", primaryKeys = ["accountKey", "id"],
@@ -45,6 +47,8 @@ interface CalendarDao {
     @Query("SELECT * FROM accounts WHERE `key` = :key")
     suspend fun account(key: String): Account?
     @Insert suspend fun insert(row: Account)
+    @Query("UPDATE accounts SET grantedScopes = :scopes WHERE `key` = :key AND msalId = :identity AND grantedScopes IS NOT :scopes")
+    suspend fun recordScopes(key: String, identity: String?, scopes: String)
     @Update suspend fun update(row: Account)
     @Delete suspend fun delete(row: Account)
 
@@ -71,7 +75,7 @@ interface CalendarDao {
 }
 
 @Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class, CalendarColumn::class, ColumnMember::class],
-    version = 7, autoMigrations = [AutoMigration(from = 6, to = 7)], exportSchema = true)
+    version = 8, autoMigrations = [AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8)], exportSchema = true)
 abstract class CalendarDatabase : RoomDatabase() {
     abstract fun columns(): ColumnDao
     abstract fun events(): EventDao

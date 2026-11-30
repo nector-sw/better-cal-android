@@ -1,12 +1,16 @@
 package at.sw.bettercalendarm365.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.room.Room
 import androidx.room.withTransaction
 import at.sw.bettercalendarm365.CalendarApplication
 import at.sw.bettercalendarm365.data.*
+import at.sw.bettercalendarm365.graph.DiscoveryReport
+import at.sw.bettercalendarm365.graph.ListingCount
 import at.sw.bettercalendarm365.graph.GraphClient
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -25,6 +29,24 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "en-rUS-w393dp-h800dp-mdpi")
 class AccountInteractionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun diagnosticsShowsSourceCountsAndHintForMissingSharedGrant() {
+        val scopes = mutableStateOf("User.Read")
+        val report = DiscoveryReport(ListingCount(3, skipped = 1), ListingCount(1),
+            mapOf("private-group-id" to ListingCount(0, error = "HTTP 403 · ErrorAccessDenied")), shared = 2)
+        val account = Account("lab", "Lab", "", "lab.example", discoveryReport = Json.encodeToString(report))
+        compose.setContent { Diagnostics(listOf(account.copy(grantedScopes = scopes.value))) }
+        for (line in listOf("Granted scopes · User.Read", "/me/calendars · 3 · Incomplete", "Calendar groups · 1",
+            "Group 1 · 0 · Incomplete · HTTP 403 · ErrorAccessDenied", "Shared calendars (including cached) · 2",
+            "Skipped entries · 1")) compose.onNodeWithText(line).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("private-group-id", substring = true).assertDoesNotExist()
+        val hint = compose.onNodeWithText("Shared calendars need", substring = true)
+        hint.performScrollTo().assertIsDisplayed()
+        for (scope in listOf("Calendars.ReadWrite.Shared", "https://graph.microsoft.com/Calendars.Read.Shared")) {
+            compose.runOnIdle { scopes.value = "User.Read, $scope" }
+            hint.assertDoesNotExist()
+        }
+    }
 
     @Test fun removeRequiresConfirmationForTheChosenAccount() {
         val accounts = listOf(Account("one", "Work", "", "work.example"), Account("two", "Lab", "", "lab.example"))

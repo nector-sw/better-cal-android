@@ -3,6 +3,7 @@ package at.sw.bettercalendarm365.data
 import androidx.room.withTransaction
 import at.sw.bettercalendarm365.auth.*
 import at.sw.bettercalendarm365.core.AccountInput
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonPrimitive
 import at.sw.bettercalendarm365.graph.CalendarService
 import at.sw.bettercalendarm365.graph.FreeBusyUnavailable
@@ -156,16 +157,22 @@ class CalendarRepository(
     // A session spans discovery and all calendarView pages for one account.
     private inner class Session(val account: Account) {
         private var access: Access? = null
+        private suspend fun acquire(binding: Account, force: Boolean = false): Access {
+            val token = auth.silent(binding, force)
+            dao.recordScopes(account.key, account.msalId, token.scopes.sorted().joinToString(", "))
+            access = token
+            return token
+        }
+
         suspend fun <T> read(fetch: suspend (String) -> T): T {
-            val current = access ?: auth.silent(account).also { access = it }
+            val current = access ?: acquire(account)
             try {
                 return fetch(current.token)
             } catch (failure: GraphFailure) {
                 if (failure.status != 401) throw failure
                 val challenged = account.copy(pendingClaims = failure.claims)
                 try {
-                    val fresh = auth.silent(challenged, true)
-                    access = fresh
+                    val fresh = acquire(challenged, true)
                     return fetch(fresh.token)
                 } catch (retry: Exception) {
                     if (requiresUi(retry)) throw ClaimsRequired((retry as? GraphFailure)?.claims ?: failure.claims, retry)
@@ -188,7 +195,7 @@ class CalendarRepository(
                 block(Session(account), target)
             } catch (failure: Exception) {
                 if (requiresUi(failure) || failure is MsalException) {
-                    dao.update(account.copy(state = if (requiresUi(failure)) AccountState.SIGN_IN_NEEDED else AccountState.ERROR,
+                    dao.update(requireNotNull(dao.account(account.key)).copy(state = if (requiresUi(failure)) AccountState.SIGN_IN_NEEDED else AccountState.ERROR,
                         lastError = errorCode(failure), pendingClaims = (failure as? ClaimsRequired)?.claims ?: account.pendingClaims))
                     onCalendarsChanged()
                     throw IOException(errorCode(failure))
@@ -303,7 +310,7 @@ class CalendarRepository(
         } catch (failure: Exception) {
             val state = events.state(target.accountKey, target.id) ?: SyncState(target.accountKey, target.id)
             events.save(state.copy(lastError = errorCode(failure)))
-            if (requiresUi(failure)) dao.update(session.account.copy(state = AccountState.SIGN_IN_NEEDED,
+            if (requiresUi(failure)) dao.update(requireNotNull(dao.account(session.account.key)).copy(state = AccountState.SIGN_IN_NEEDED,
                 lastError = errorCode(failure), pendingClaims = (failure as? ClaimsRequired)?.claims))
         } finally {
             // A calendarView immediately after an accepted series cancellation
@@ -320,6 +327,8 @@ class CalendarRepository(
         if (changed) release(old)
         val account = old.copy(msalId = identity.id, upn = identity.username,
             mail = if (changed) null else old.mail, displayName = if (changed) null else old.displayName,
+            grantedScopes = identity.scopes.sorted().joinToString(", "),
+            discoveryReport = if (changed) null else old.discoveryReport,
             expiresAt = identity.expiresAt, pendingClaims = null, state = AccountState.SIGNED_IN, lastError = null)
         db.withTransaction {
             if (changed) clearIdentityData(key)
@@ -332,23 +341,36 @@ class CalendarRepository(
 
     private suspend fun synchronize(account: Account) = withContext(Dispatchers.IO) {
         val session = Session(account)
-        val (me, calendars) = session.read { graph.me(it) to graph.calendars(it) }
+        val (me, listing) = session.read { graph.me(it) to graph.calendars(it) }
         val selected = db.withTransaction {
             val previous = dao.snapshot(account.key).associateBy { it.id }
             val ownAddresses = listOfNotNull(me.mail, me.userPrincipalName, account.upn)
-            val rows = calendars.distinctBy { it.id }.map {
+            val rows = listing.calendars.map {
                 val owner = it.owner?.address?.trim().orEmpty()
+                val isDefault = it.id == listing.defaultId
                 CalendarRow(account.key, it.id, it.name, it.hexColor?.takeIf(String::isNotBlank) ?: it.color, it.canEdit,
-                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId,
+                    isDefault, previous[it.id]?.selected ?: isDefault, it.groupId,
                     ownerAddress = owner.takeIf(String::isNotEmpty), hasExternalOwner = owner.isNotEmpty() && ownAddresses.none { address -> owner.equals(address, true) })
             }
             val ids = rows.mapTo(mutableSetOf()) { it.id }
-            dao.deleteCalendars(previous.values.filter { it.id !in ids && !it.isPerson })
+            val report = listing.report
+            val absent = previous.values.filter { it.id !in ids }
+            val (retained, removed) = absent.partition {
+                it.isPerson || !report.primary.complete || !report.groups.complete ||
+                    report.perGroup[it.groupId]?.complete == false
+            }
+            dao.deleteCalendars(removed)
             dao.insertCalendars(rows)
+            dao.insertCalendars(retained.filter { !it.isPerson && it.isDefault != (it.id == listing.defaultId) }
+                .map { it.copy(isDefault = it.id == listing.defaultId) })
             for (row in rows) if (row.selected && row.id !in previous) columns.assignIfUnfiled(account.key, row.id)
-            dao.update(account.copy(expiresAt = session.expiresAt, pendingClaims = null, mail = me.mail, upn = me.userPrincipalName, displayName = me.displayName,
+            val merged = rows + retained
+            val shared = merged.count { !it.isPerson && it.hasExternalOwner }
+            dao.update(requireNotNull(dao.account(account.key)).copy(expiresAt = session.expiresAt, pendingClaims = null,
+                discoveryReport = Json.encodeToString(report.copy(shared = shared)),
+                mail = me.mail, upn = me.userPrincipalName, displayName = me.displayName,
                 state = AccountState.SIGNED_IN, lastError = null))
-            (rows + previous.values.filter { it.isPerson }).filter { it.selected }
+            merged.filter { it.selected }
         }
         for (calendar in selected) syncCalendar(session, calendar)
     }
@@ -448,7 +470,7 @@ class CalendarRepository(
         release(account)
         db.withTransaction {
             clearIdentityData(key)
-            dao.update(account.copy(msalId = null, pendingClaims = null, expiresAt = null, displayName = null,
+            dao.update(account.copy(msalId = null, grantedScopes = null, discoveryReport = null, pendingClaims = null, expiresAt = null, displayName = null,
                 state = AccountState.SIGN_IN_NEEDED, lastError = null, mail = null))
         }
     }

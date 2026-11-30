@@ -29,6 +29,9 @@ import at.sw.bettercalendarm365.data.Contact
 import at.sw.bettercalendarm365.data.CalendarRepository
 import at.sw.bettercalendarm365.data.personAddress
 import at.sw.bettercalendarm365.data.canonicalAddress
+import at.sw.bettercalendarm365.graph.DiscoveryReport
+import at.sw.bettercalendarm365.graph.ListingCount
+import kotlinx.serialization.json.Json
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -189,7 +192,7 @@ private fun Calendars(repository: CalendarRepository, actions: AccountActions, a
 }
 
 @Composable
-private fun Diagnostics(accounts: List<Account>) {
+internal fun Diagnostics(accounts: List<Account>) {
     val locale = LocalConfiguration.current.locales[0]
     Page(stringResource(R.string.diagnostics)) {
         Text(stringResource(R.string.version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
@@ -202,6 +205,34 @@ private fun Diagnostics(accounts: List<Account>) {
             Text(stringResource(R.string.diag_expiry,
                 account.expiresAt?.let { formatExpiry(it, locale, ZoneId.systemDefault()) } ?: "—"))
             Text(stringResource(R.string.diag_error, account.lastError ?: "—"))
+            Text(stringResource(R.string.diag_scopes, account.grantedScopes?.takeIf { it.isNotBlank() } ?: "—"))
+            if (account.grantedScopes != null && !hasSharedScope(account.grantedScopes)) {
+                Text(stringResource(R.string.diag_shared_scope_hint), color = MaterialTheme.colorScheme.error)
+            }
+            val report = remember(account.discoveryReport) {
+                account.discoveryReport?.let { Json.decodeFromString<DiscoveryReport>(it) }
+            }
+            if (report != null) {
+                ListingSummary("/me/calendars", report.primary)
+                ListingSummary(stringResource(R.string.diag_groups), report.groups)
+                report.perGroup.values.forEachIndexed { index, count ->
+                    ListingSummary(stringResource(R.string.diag_group, index + 1), count)
+                }
+                Text(stringResource(R.string.diag_shared, report.shared))
+                Text(stringResource(R.string.diag_skipped, report.skipped))
+            }
         }
     }
+}
+
+private fun hasSharedScope(scopes: String): Boolean = scopes.split(", ").any {
+    val name = it.removePrefix("https://graph.microsoft.com/")
+    name.equals("Calendars.ReadWrite.Shared", true) || name.equals("Calendars.Read.Shared", true)
+}
+
+@Composable
+private fun ListingSummary(label: String, listing: ListingCount) {
+    val details = if (listing.complete) emptyList() else listOfNotNull(
+        stringResource(R.string.diag_incomplete), listing.error)
+    Text((listOf(label, listing.count.toString()) + details).joinToString(" · "))
 }

@@ -53,7 +53,7 @@ class MsalAccounts(private val context: Context) : AccountAuth {
             .forceRefresh(forceRefresh)
             .forAccount(identity).fromAuthority(authority(account.tenant)).withScopes(scopes).build()
         val result = pca.acquireTokenSilent(parameters)
-        Access(result.accessToken, result.expiresOn.time)
+        Access(result.accessToken, result.expiresOn.time, result.scope.orEmpty().toList())
     }
 
     override suspend fun signOut(account: Account) {
@@ -75,7 +75,7 @@ internal suspend fun awaitInteractive(start: (AuthenticationCallback) -> Unit): 
     suspendCancellableCoroutine { completion ->
         start(object : AuthenticationCallback {
             override fun onSuccess(result: IAuthenticationResult) {
-                completion.resume(Identity(result.account.id, result.account.username, result.expiresOn.time))
+                completion.resume(Identity(result.account.id, result.account.username, result.expiresOn.time, result.scope.orEmpty().toList()))
             }
             override fun onError(exception: MsalException) = completion.resumeWithException(exception)
             override fun onCancel() = completion.resumeWithException(SignInCancelled())

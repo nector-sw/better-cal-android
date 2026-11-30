@@ -104,7 +104,16 @@ private data class Destination(
     var activeColumn by rememberSaveable { mutableStateOf<Long?>(null) }
     val visibleKeys = columnKeys(columns, activeColumn, selected)
     val scopedRows = rows?.filter { it.event.accountId to it.event.calendarId in visibleKeys }
-    val extra = current.extendedHit?.takeIf { (it.event.accountId to it.event.calendarId) in selected &&
+    val signedOut = accounts.filter { it.msalId == null && it.state == AccountState.SIGN_IN_NEEDED }.map { it.key }.toSet()
+    LaunchedEffect(signedOut) {
+        if (stack.any { it.extendedHit?.event?.accountId in signedOut }) {
+            stack = ArrayList(stack.map { page ->
+                if (page.extendedHit?.event?.accountId in signedOut) page.copy(extendedHit = null) else page
+            })
+        }
+    }
+    val searchable = selected.filterTo(mutableSetOf()) { it.first !in signedOut }
+    val extra = current.extendedHit?.takeIf { (it.event.accountId to it.event.calendarId) in searchable &&
         it.event.start(now.zone).toLocalDate() == anchor && view == CalendarView.Day }
     val dayColumns = current.searchCalendar?.takeIf { key -> columns.isNotEmpty() && key in selected && columns.none { key in it.keys } }
         ?.let { key ->
@@ -115,7 +124,7 @@ private data class Destination(
     val contentState = rememberSaveableStateHolder()
     BackHandler(visible && (stack.size > 1 || detail != null)) { if (detail != null) detail = null else pop() }
     if (stack.any { it.search }) {
-        CalendarSearch(repository, full, now, accounts.size > 1, online, selected,
+        CalendarSearch(repository, full, now, accounts.size > 1, online, searchable,
             visible = visible && current.search, back = ::pop, show = { row, fromExtension ->
                 push(Destination(CalendarView.Day, row.event.start(now.zone).toLocalDate().toEpochDay(),
                     searchCalendar = row.event.accountId to row.event.calendarId, extendedHit = row.takeIf { fromExtension }))

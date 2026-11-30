@@ -40,4 +40,6 @@
   <string name="alarm_settings">Alarm settings</string>
   <string name="tomorrow">Tomorrow</string>
   <string name="widget_empty">No events</string>
+    <string name="remove_cancelled">Remove from calendar</string>
+    <string name="free_busy_unavailable">Free/busy unavailable</string>
 </resources>

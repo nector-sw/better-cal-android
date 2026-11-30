@@ -58,7 +58,7 @@ class CalendarScreenshotTest {
             "series" -> { EventDetail(workshop, zone) {}; SeriesScope {} }
             "confirmation" -> {
                 EventDetail(workshop, zone) {}
-                ConfirmOutgoing(deleteWrite(workshop.event)) {}
+                ConfirmOutgoing(deleteWrite(workshop.event.copy(isOrganizer = true))) {}
             }
             "rsvp" -> EventDetail(workshop, zone, actions = { ResponseSection(workshop.event, true) { _, _, _ -> } }) {}
             "detail" -> EventDetail(workshop, zone) {}

@@ -5,6 +5,7 @@ import at.sw.bettercalendarm365.auth.*
 import at.sw.bettercalendarm365.core.AccountInput
 import kotlinx.serialization.json.jsonPrimitive
 import at.sw.bettercalendarm365.graph.CalendarService
+import at.sw.bettercalendarm365.graph.FreeBusyUnavailable
 import at.sw.bettercalendarm365.graph.GraphFailure
 import com.microsoft.identity.client.exception.MsalException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
@@ -50,19 +51,26 @@ class CalendarRepository(
     suspend fun addPerson(key: String, contact: Contact) = perform(key) { account ->
         val row = personCalendar(key, contact)
         if (row.personAddress.equals(account.upn, true) || dao.snapshot(key).any { it.id == row.id }) return@perform
-        dao.insertCalendars(listOf(row))
+        db.withTransaction {
+            dao.insertCalendars(listOf(row))
+            columns.assignIfUnfiled(key, row.id)
+        }
         if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
     }
 
     suspend fun removePerson(key: String, id: String) = perform(key) {
-        dao.deleteCalendars(dao.snapshot(key).filter { it.isPerson && it.id == id })
+        db.withTransaction {
+            val person = dao.snapshot(key).find { it.isPerson && it.id == id } ?: return@withTransaction
+            columns.forgetCalendar(key, id)
+            dao.deleteCalendars(listOf(person))
+        }
     }
 
     suspend fun freeBusy(accountId: String, addresses: List<String>, day: LocalDate): List<PersonSchedule> {
         val account = requireNotNull(dao.account(accountId))
         val own = canonicalAddress(account.upn.orEmpty())
         val people = addresses.map(::canonicalAddress).distinct().filter { it != own }
-        require(people.all(::validAddress))
+        val valid = people.filter(::validAddress)
         val w = DateWindow(day, day.plusDays(1), clock.zone)
         val self = db.withTransaction {
             val primary = dao.snapshot(accountId).find { it.isDefault && it.selected && !it.isPerson }
@@ -77,14 +85,15 @@ class CalendarRepository(
         if (people.isEmpty()) return listOf(self)
         val remote = try {
             val session = Session(account)
-            people.chunked(8).flatMap { batch -> session.read { graph.getSchedule(it, batch, w.start, w.end) } }
+            valid.chunked(8).flatMap { batch -> session.read { graph.getSchedule(it, batch, w.start, w.end) } }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
             if (failure !is IOException && failure !is MsalException && !requiresUi(failure)) throw failure
-            people.map { PersonSchedule(it, null) }
+            emptyList()
         }
-        return listOf(self) + remote
+        val byAddress = remote.associateBy { canonicalAddress(it.address) }
+        return listOf(self) + people.map { byAddress[it] ?: PersonSchedule(it, null) }
     }
 
     private suspend fun clearIdentityData(key: String) {
@@ -108,6 +117,7 @@ class CalendarRepository(
         if (calendar.selected == selected) return@perform
         db.withTransaction {
             dao.select(key, id, selected)
+            if (selected) columns.assignIfUnfiled(key, id)
             db.events().reset(key, id)
             if (!selected) db.events().clear(key, id)
         }
@@ -182,8 +192,16 @@ class CalendarRepository(
         val write = prepare(session.account, current).copy(series = current?.type == "seriesMaster",
             sender = session.account.mail ?: session.account.upn, calendarName = listOfNotNull(target.name, owner).joinToString(" · "))
         require(write.id == id)
-        check(if (write.reply != null) current?.answerable(target, session.account) == true
-            else target.canEdit && current?.editable(target) != false)
+        check(when {
+            write.reply != null -> current?.answerable(target, session.account) == true
+            !target.canEdit -> false
+            current == null -> write.method == "POST"
+            current.organized() && current.editable(target) -> true
+            write.method == "DELETE" -> current.removableCancellation(target)
+            write.method == "PATCH" -> current.editable(target) &&
+                write.body?.keys?.all { it in personalFields } == true
+            else -> false
+        })
         if (write.method == "PATCH" && write.body?.isEmpty() == true) {
             db.events().put(listOfNotNull(current?.takeUnless { it.type == "seriesMaster" }?.forCache()))
             onCalendarsChanged()
@@ -193,7 +211,7 @@ class CalendarRepository(
         val pending = uncertainCreates[transaction]
         if (pending != null && (pending.calendar.accountKey != target.accountKey || pending.calendar.id != target.id))
             throw PreviousCreateTarget(pending.calendar)
-        var result = if (pending != null) session.read { graph.findCreation(it, target, requireNotNull(transaction)) } else null
+        var result = if (pending != null) session.read { graph.findCreation(it, target, requireNotNull(transaction), requireNotNull(pending.write.creationWindow)) } else null
         if (pending != null && result != null && pending.write.body != write.body) {
             reconcileWrite(session, target, null, pending.write, result, transaction, focus)
             uncertainCreates.remove(transaction)
@@ -250,7 +268,7 @@ class CalendarRepository(
                     events.put(listOf((write.reply?.let { fresh.copy(responseStatus = it.status) } ?: fresh).forCache()))
                 }
                 transaction != null -> {
-                    val created = session.read { graph.findCreation(it, target, transaction) }
+                    val created = session.read { graph.findCreation(it, target, transaction, requireNotNull(write.creationWindow)) }
                     events.put(listOf(checkNotNull(created).forCache()))
                 }
             }
@@ -299,6 +317,7 @@ class CalendarRepository(
             val ids = rows.mapTo(mutableSetOf()) { it.id }
             dao.deleteCalendars(previous.values.filter { it.id !in ids && !it.isPerson })
             dao.insertCalendars(rows)
+            for (row in rows) if (row.selected && row.id !in previous) columns.assignIfUnfiled(account.key, row.id)
             dao.update(account.copy(expiresAt = session.expiresAt, pendingClaims = null, mail = me.mail, upn = me.userPrincipalName, displayName = me.displayName,
                 state = AccountState.SIGNED_IN, lastError = null))
             (rows + previous.values.filter { it.isPerson }).filter { it.selected }
@@ -322,7 +341,7 @@ class CalendarRepository(
             val rows = try {
                 fetch()
             } catch (failure: Exception) {
-                if (!full || failure is CancellationException) throw failure
+                if (!full || failure is CancellationException || failure is FreeBusyUnavailable) throw failure
                 fullFailure = failure
                 w = near
                 fetch()
@@ -335,12 +354,17 @@ class CalendarRepository(
                 events.save(old.copy(windowStart = if (fullSuccess || old.lastFullSyncAt == null) w.first.toString() else old.windowStart,
                     windowEnd = if (fullSuccess || old.lastFullSyncAt == null) w.until.toString() else old.windowEnd,
                     lastSyncAt = now, lastFullSyncAt = if (fullSuccess) now else old.lastFullSyncAt,
-                    lastError = fullFailure?.let(::errorCode)))
+                    freeBusyUnavailable = false, lastError = fullFailure?.let(::errorCode)))
+            }
+        } catch (unavailable: FreeBusyUnavailable) {
+            db.withTransaction {
+                events.clear(key, id)
+                events.save(SyncState(key, id, lastSyncAt = now, freeBusyUnavailable = true))
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            events.save(old.copy(lastError = errorCode(failure)))
+            events.save(old.copy(lastError = errorCode(failure), freeBusyUnavailable = false))
             fullFailure?.takeIf(::requiresUi)?.let { throw it }
             if (requiresUi(failure)) throw failure
         }
@@ -363,7 +387,7 @@ class CalendarRepository(
             val session = Session(account)
             for (calendar in calendars) for (window in listOf(outer.copy(until = inner.first), outer.copy(first = inner.until))) {
                 try {
-                    session.read { token -> graph.calendarView(token, calendar, window) { EventSearch.matches(it, tokens, body) } }
+                    session.read { token -> graph.calendarView(token, calendar, window, allowSchedule = false) { EventSearch.matches(it, tokens, body) } }
                         .mapTo(result) { Entry(it, calendar.name, calendar.color, account.label) }
                 } catch (cancel: CancellationException) {
                     throw cancel

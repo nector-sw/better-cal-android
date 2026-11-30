@@ -26,6 +26,28 @@ import org.junit.Test
 private fun json(body: String) = MockResponse.Builder().body(body).build()
 
 class GraphClientTest {
+    @Test fun creationRecoveryBoundsCalendarViewAndStopsAtPageCap() = runBlocking {
+        val base = "https://graph.example/".toHttpUrl()
+        val window = Instant.EPOCH..Instant.EPOCH.plusSeconds(180000)
+        val calendar = CalendarRow("a", "c", "Lab", null, true, true, true)
+        var requests = 0
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            if (requests++ == 0) {
+                assertEquals("/me/calendars/c/calendarView", url.encodedPath)
+                assertEquals("id,transactionId", url.queryParameter("\$select"))
+                assertEquals(window.start.toString(), url.queryParameter("startDateTime"))
+                assertEquals(window.endInclusive.toString(), url.queryParameter("endDateTime"))
+            }
+            require(requests <= 4)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body("""{"value":[],"@odata.nextLink":"${base}page$requests"}""".toResponseBody()).build()
+        }.build()
+        val failure = runCatching { GraphClient(base, http).findCreation("fixture", calendar, "txn", window) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(4, requests)
+    }
+
     @Test fun timeoutsNeverReplayMutations() = runBlocking {
         val c = CalendarRow("a", "c", "Team", null, true, true, true)
         val json = kotlinx.serialization.json.JsonObject(emptyMap())

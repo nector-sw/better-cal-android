@@ -218,7 +218,7 @@ class CalendarInteractionTest {
                 override suspend fun silent(account: Account, forceRefresh: Boolean) = Access("fixture", 1)
             }
             val service = object : CalendarService by GraphClient() {
-                override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+                override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean,
                     include: (Event) -> Boolean) = listOf(event).filter { date >= window.first && date < window.until && include(it) }
             }
             val repo = CalendarRepository(db, auth, service)

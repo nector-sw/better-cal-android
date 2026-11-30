@@ -66,8 +66,8 @@ class GraphFailure(val status: Int, val claims: String? = null, detail: String? 
 interface CalendarService {
     suspend fun event(token: String, calendar: CalendarRow, id: String): Event
     suspend fun mutate(token: String, calendar: CalendarRow, write: EventWrite): Event?
-    suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String): Event?
-    suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+    suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String, window: ClosedRange<Instant>): Event?
+    suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean = true,
         include: (Event) -> Boolean = { true }): List<Event>
     suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule>
     suspend fun me(token: String): GraphUser
@@ -119,44 +119,59 @@ class GraphClient(
         return calendars.distinctBy { it.id }
     }
 
-    override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+    override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean,
         include: (Event) -> Boolean): List<Event> {
-        val route = calendar.groupId?.let { arrayOf("me", "calendarGroups", it) } ?: arrayOf("me")
-        val builder = if (calendar.isPerson) {
-            val address = java.net.URLEncoder.encode(calendar.personAddress, "UTF-8").replace("%40", "@")
-            base.newBuilder().addPathSegment("users").addEncodedPathSegment(address).addPathSegments("calendar/calendarView")
-                .addQueryParameter("\$select", EVENT_FIELDS)
-        } else endpoint(*route, "calendars", calendar.id, "calendarView", fields = EVENT_FIELDS).newBuilder()
-        val url = builder.addQueryParameter("startDateTime", window.start.toString())
-            .addQueryParameter("endDateTime", window.end.toString())
-            .addQueryParameter("\$top", "250").build()
+        val url = calendarViewUrl(calendar, EVENT_FIELDS, window.start, window.end)
         try {
             return pages<JsonObject, Event>(url, token, RetryBudget(), events = true) {
                 it.toEvent(calendar.accountKey, calendar.id).takeIf(include)
             }
         } catch (failure: GraphFailure) {
             if (!calendar.isPerson || (failure.status !in setOf(403, 404) && failure.errorCode != "ErrorAccessDenied")) throw failure
+            if (!allowSchedule) return emptyList()
             return scheduleEvents(calendar, window, statusLabel) { from, until ->
-                getSchedule(token, listOf(calendar.personAddress), from, until).single().blocks ?: throw failure
+                val schedule = try {
+                    val addresses = listOf(calendar.personAddress)
+                    parseSchedules(scheduleData(token, addresses, from, until), addresses, from, until,
+                        requireAvailability = true)
+                } catch (denied: GraphFailure) {
+                    if (denied.status in setOf(403, 404)) throw FreeBusyUnavailable()
+                    throw denied
+                }
+                schedule.singleOrNull()?.blocks ?: throw FreeBusyUnavailable()
             }.filter(include)
         }
     }
 
-    private fun eventUrl(calendar: CalendarRow, id: String?, action: String? = null) = base.newBuilder().apply {
+    private fun calendarPath(calendar: CalendarRow, includeCalendar: Boolean = true) = base.newBuilder().apply {
         if (calendar.isPerson) {
+            val address = java.net.URLEncoder.encode(calendar.personAddress, "UTF-8").replace("%40", "@")
             addPathSegment("users")
-            addPathSegment(calendar.personAddress)
-            if (action == null) addPathSegment("calendar")
-        } else addPathSegment("me")
-        if (!calendar.isPerson && action == null) {
-            calendar.groupId?.let { addPathSegment("calendarGroups"); addPathSegment(it) }
-            addPathSegment("calendars")
-            addPathSegment(calendar.id)
+            addEncodedPathSegment(address)
+            if (includeCalendar) addPathSegment("calendar")
+        } else {
+            addPathSegment("me")
+            if (includeCalendar) {
+                calendar.groupId?.let { addPathSegment("calendarGroups"); addPathSegment(it) }
+                addPathSegment("calendars")
+                addPathSegment(calendar.id)
+            }
         }
-        addPathSegment("events")
-        id?.let { addPathSegment(it) }
-        action?.let { addPathSegment(it) }
-    }.build()
+    }
+
+    private fun calendarViewUrl(calendar: CalendarRow, fields: String, start: Instant, end: Instant) =
+        calendarPath(calendar).addPathSegment("calendarView")
+            .addQueryParameter("\$select", fields)
+            .addQueryParameter("startDateTime", start.toString())
+            .addQueryParameter("endDateTime", end.toString())
+            .addQueryParameter("\$top", "250").build()
+
+    private fun eventUrl(calendar: CalendarRow, id: String?, action: String? = null) =
+        calendarPath(calendar, includeCalendar = action == null).apply {
+            addPathSegment("events")
+            id?.let { addPathSegment(it) }
+            action?.let { addPathSegment(it) }
+        }.build()
 
     override suspend fun event(token: String, calendar: CalendarRow, id: String): Event {
         val url = eventUrl(calendar, id).newBuilder().addQueryParameter("\$select", EVENT_FIELDS).build()
@@ -164,9 +179,9 @@ class GraphClient(
             .toEvent(calendar.accountKey, calendar.id, fullBody = true)
     }
 
-    override suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String): Event? {
-        val url = eventUrl(calendar, null).newBuilder().addQueryParameter("\$select", "id,transactionId").build()
-        val ids = pages<JsonObject, String>(url, token, RetryBudget(), firstMatch = true) {
+    override suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String, window: ClosedRange<Instant>): Event? {
+        val url = calendarViewUrl(calendar, "id,transactionId", window.start, window.endInclusive)
+        val ids = pages<JsonObject, String>(url, token, RetryBudget(), firstMatch = true, maxPages = 4) {
             it["id"]?.jsonPrimitive?.content?.takeIf { _ -> it["transactionId"]?.jsonPrimitive?.content == transaction }
         }
         return ids.firstOrNull()?.let { event(token, calendar, it) }
@@ -184,20 +199,23 @@ class GraphClient(
         return runCatching { json.parseToJsonElement(result).jsonObject.toEvent(calendar.accountKey, calendar.id) }.getOrNull()
     }
 
-    override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule> {
+    override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule> =
+        parseSchedules(scheduleData(token, addresses, from, until), addresses, from, until)
+
+    private suspend fun scheduleData(token: String, addresses: List<String>, from: Instant, until: Instant): String {
         val url = base.newBuilder().addPathSegments("me/calendar/getSchedule").build()
-        val raw = get(url, token, RetryBudget(), events = true, body = scheduleRequest(addresses, from, until))
-        return parseSchedules(raw, addresses, from, until)
+        return get(url, token, RetryBudget(), events = true, body = scheduleRequest(addresses, from, until))
     }
 
     private suspend inline fun <reified T, R : Any> pages(first: HttpUrl, token: String, budget: RetryBudget,
-        events: Boolean = false, firstMatch: Boolean = false, transform: (T) -> R?): MutableList<R> {
+        events: Boolean = false, firstMatch: Boolean = false, maxPages: Int = Int.MAX_VALUE, transform: (T) -> R?): MutableList<R> {
         var url: HttpUrl? = first
         val seen = mutableSetOf<HttpUrl>()
         val result = mutableListOf<R>()
         while (url != null) {
             if (url.scheme != base.scheme || url.host != base.host || url.port != base.port ||
                 !seen.add(url)) throw IOException("Invalid Graph pagination")
+            if (seen.size > maxPages) throw IOException("Graph pagination limit reached")
             val page = json.decodeFromString<Page<T>>(get(url, token, budget, events))
             page.value.mapNotNullTo(result, transform)
             if (firstMatch && result.isNotEmpty()) return result

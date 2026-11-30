@@ -57,16 +57,48 @@ class EditorInteractionTest {
                 writes.add(write)
                 return latest.copy(accountId = calendar.accountKey, calendarId = calendar.id, subject = write.body?.get("subject")?.jsonPrimitive?.content ?: latest.subject)
             }
-            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean,
                 include: (Event) -> Boolean) = listOf(latest)
         }
         val repository = CalendarRepository(db, auth, graph)
         compose.setContent { CalendarHome(repository, listOf(account), false, {}, {}, {}) }
-        compose.waitUntilExactlyOneExists(hasText("Workshop"), 5000)
+        compose.waitUntilExactlyOneExists(hasText("Workshop", substring = true), 5000)
     }
     // Dispose the Compose rule and its Room collectors before closing the database.
     @get:Rule(order = 0) val databaseLifetime = object : org.junit.rules.ExternalResource() {
         override fun after() = db.close()
+    }
+
+    @Test fun cancelledReceivedMeetingIsRemovedImmediatelyWithoutMail() {
+        latest = row.copy(isCancelled = true, isOrganizer = false, organizerAddress = "host@lab.example",
+            attendees = Json.encodeToString(listOf(Attendee("", account.upn!!, "required", ""))))
+        home()
+        compose.onNodeWithText("Workshop", substring = true).performClick()
+        compose.waitUntilExactlyOneExists(hasText("Remove from calendar"), 5000)
+        compose.onNodeWithText("Remove from calendar").performScrollTo().performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription("New event"), 5000)
+        val write = writes.single()
+        assertEquals("DELETE", write.method)
+        assertEquals("one", write.id)
+        assertTrue(write.recipients.isEmpty())
+    }
+
+    @Test fun receivedMeetingEditorSavesOnlyPersonalFieldsWithoutMail() {
+        latest = row.copy(isOrganizer = false, organizerAddress = "host@lab.example",
+            attendees = Json.encodeToString(listOf(Attendee("", account.upn!!, "required", ""))))
+        home()
+        compose.onNodeWithText("Workshop").performClick()
+        compose.waitUntilExactlyOneExists(hasText("Edit"), 5000)
+        compose.onNodeWithText("Edit").performScrollTo().performClick()
+        compose.onNodeWithText("Only this event").performClick()
+        compose.waitUntilExactlyOneExists(hasText("Categories"), 5000)
+        for (label in listOf("Subject", "Add attendees", "Start", "Location", "Description"))
+            compose.onNodeWithText(label).assertDoesNotExist()
+        compose.onNodeWithText("Categories").performTextInput("Work")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntilExactlyOneExists(hasContentDescription("New event"), 5000)
+        assertEquals("""{"categories":["Work"]}""", writes.single().body.toString())
+        assertTrue(writes.single().recipients.isEmpty())
     }
 
     @Test fun fabSavesConfirmedDraftAndFailureKeepsText() {
@@ -133,7 +165,7 @@ class EditorInteractionTest {
         latest = row.copy(isOrganizer = false, organizerAddress = "org@lab.example", responseStatus = "accepted")
         home()
         compose.onNodeWithText("Workshop").performClick()
-        compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.waitUntilExactlyOneExists(hasText("Edit"), 5000)
         compose.waitUntilExactlyOneExists(hasText("Accept"), 5000)
         compose.onNodeWithText("Accept").assertIsSelected()
         compose.onNodeWithText("Send response").performClick()

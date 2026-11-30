@@ -125,7 +125,7 @@ internal fun replyLabel(reply: Reply) = when (reply) {
                 return@run
             } catch (previous: RecoveredCreate) {
                 recovered = previous.event
-                remaining = draft.copy(teams = previous.event.isOnlineMeeting, repeat = RepeatRule())
+                remaining = draft.afterRecovery(previous.event, accounts.first { it.key == calendar.accountKey })
                 state.error = context.getString(R.string.recovered_event)
                 return@run
             }
@@ -187,8 +187,17 @@ internal fun replyLabel(reply: Reply) = when (reply) {
             if (event.editable(calendar)) Row {
                 Button({ scoped { series -> state.run { original = repository.loadEvent(calendar, event.targetId(series)) } } },
                     enabled = enabled) { Text(stringResource(R.string.edit_event)) }
-                TextButton({ deleting = true }, enabled = enabled) { Text(stringResource(R.string.delete_event)) }
-            } else if (event.answerable(calendar, account)) ResponseSection(event, enabled) { reply, message, send ->
+                if (event.organized()) TextButton({ deleting = true }, enabled = enabled) { Text(stringResource(R.string.delete_event)) }
+            }
+            if (event.removableCancellation(calendar)) TextButton({
+                state.run {
+                    if (repository.writeEvent(calendar, event.eventId, { _, latest ->
+                        check(latest != null && latest.removableCancellation(calendar))
+                        deleteWrite(latest)
+                    }, event.start(zone).toLocalDate(), state::confirm)) onChanged()
+                }
+            }, enabled = enabled) { Text(stringResource(R.string.remove_cancelled)) }
+            if (event.answerable(calendar, account)) ResponseSection(event, enabled) { reply, message, send ->
                 scoped { series -> state.run {
                     if (repository.writeEvent(calendar, event.targetId(series), { _, latest ->
                         replyWrite(requireNotNull(latest), reply, message, send)

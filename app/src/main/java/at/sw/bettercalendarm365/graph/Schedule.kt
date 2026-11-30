@@ -5,6 +5,8 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.*
 
+internal class FreeBusyUnavailable : java.io.IOException()
+
 internal fun scheduleRequest(addresses: List<String>, from: Instant, until: Instant): String {
     fun utc(time: Instant) = buildJsonObject {
         put("dateTime", DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(time.atOffset(ZoneOffset.UTC)))
@@ -18,7 +20,8 @@ internal fun scheduleRequest(addresses: List<String>, from: Instant, until: Inst
     }.toString()
 }
 
-internal fun parseSchedules(raw: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule> {
+internal fun parseSchedules(raw: String, addresses: List<String>, from: Instant, until: Instant,
+    requireAvailability: Boolean = false): List<PersonSchedule> {
     val schedules = Json.parseToJsonElement(raw).jsonObject.getValue("value").jsonArray.associate {
         val obj = it.jsonObject
         canonicalAddress(obj.getValue("scheduleId").jsonPrimitive.content) to obj
@@ -28,6 +31,7 @@ internal fun parseSchedules(raw: String, addresses: List<String>, from: Instant,
         val items = schedule?.get("scheduleItems") as? JsonArray
         val view = (schedule?.get("availabilityView") as? JsonPrimitive)?.contentOrNull
         val blocks = if (items.isNullOrEmpty() && !view.isNullOrEmpty()) availabilityBlocks(view, from, until)
+        else if (requireAvailability && items.isNullOrEmpty()) null
         else items?.mapNotNull {
             val item = it.jsonObject
             val status = item["status"]?.jsonPrimitive?.content ?: "busy"
@@ -63,8 +67,8 @@ internal suspend fun scheduleEvents(calendar: CalendarRow, window: DateWindow, l
         val until = minOf(window.end, from.plus(Duration.ofDays(42)))
         for (block in fetch(from, until)) {
             val id = "fb:${block.start}:${block.end}:${block.status}"
-            val start = block.start.atOffset(ZoneOffset.UTC)
-            val end = block.end.atOffset(ZoneOffset.UTC)
+            val start = block.start.atZone(window.zone)
+            val end = block.end.atZone(window.zone)
             val allDay = start.toLocalTime() == LocalTime.MIDNIGHT && end.toLocalTime() == LocalTime.MIDNIGHT && end > start
             rows[id] = Event(calendar.accountKey, calendar.id, id, block.start.toEpochMilli(), block.end.toEpochMilli(),
                 subject = label(block.status), showAs = block.status, isFreeBusy = true, isAllDay = allDay,

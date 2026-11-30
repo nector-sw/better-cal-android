@@ -166,10 +166,12 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
 private fun Calendars(repository: CalendarRepository, actions: AccountActions, account: Account, freeBusy: (String) -> Unit) {
     val key = account.key
     val rows by remember(key) { repository.calendars(key) }.collectAsStateWithLifecycle(emptyList())
+    val states by repository.states.collectAsStateWithLifecycle(emptyList())
+    val unavailable = states.filter { it.accountId == key && it.freeBusyUnavailable }.map { it.calendarId }.toSet()
     var adding by rememberSaveable(key) { mutableStateOf(false) }
     PeopleCalendars(account.label, rows, { adding = true }, { row, selected ->
         actions.selectCalendar(repository, key, row.id, selected)
-    }, { freeBusy(it.personAddress) }, { actions.run { repository.removePerson(key, it.id) } })
+    }, { freeBusy(it.personAddress) }, { actions.run { repository.removePerson(key, it.id) } }, unavailable)
     if (adding) {
         val contacts by remember(key) { repository.contacts(key) }.collectAsStateWithLifecycle(emptyList())
         AddPersonDialog(contacts, rows.filter { it.isPerson }.map { it.personAddress }.toSet() + canonicalAddress(account.upn.orEmpty()),

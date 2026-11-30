@@ -67,13 +67,33 @@ class MigrationTest {
         }
     }
 
+    @Test fun versionFiveMembershipSurvivesRemovingItsCachedCalendar() {
+        val name = "v5-upgrade"
+        helper.createDatabase(name, 5).use { db ->
+            db.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
+            db.execSQL("INSERT INTO calendars(accountKey,id,name,canEdit,isDefault,selected) VALUES ('a','c','Team',1,1,1)")
+            db.execSQL("INSERT INTO calendar_columns VALUES (1,'First',0)")
+            db.execSQL("INSERT INTO column_calendars VALUES (1,'a','c')")
+        }
+        helper.runMigrationsAndValidate(name, 6, true, MIGRATION_5_6).use { db ->
+            db.execSQL("PRAGMA foreign_keys = ON")
+            db.execSQL("DELETE FROM calendars")
+            db.query("SELECT columnId,accountKey,calendarId FROM column_calendars").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(listOf("1","a","c"), (0..2).map(it::getString))
+            }
+            db.execSQL("DELETE FROM accounts")
+            db.query("SELECT * FROM column_calendars").use { assertFalse(it.moveToFirst()) }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {
             it.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
             it.execSQL("INSERT INTO calendars VALUES ('a','c','Team',NULL,0,1,1)")
         }
-        helper.runMigrationsAndValidate(name, 5, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).use { db ->
+        helper.runMigrationsAndValidate(name, 6, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).use { db ->
             db.query("SELECT selected, pendingClaims, groupId FROM calendars JOIN accounts ON key=accountKey").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))

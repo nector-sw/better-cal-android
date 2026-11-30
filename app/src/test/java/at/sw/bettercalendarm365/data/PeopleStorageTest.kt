@@ -50,7 +50,7 @@ class PeopleStorageTest {
                 repo.remove("a")
                 assertTrue(repo.calendars("a").first().isEmpty())
                 assertTrue(repo.calendars("b").first().single().isPerson)
-                assertEquals(setOf(b), columnKeys(columns.columns().first(), null, setOf(a, b)))
+                assertEquals(setOf(b), columns.columns().first().flatMap { it.keys }.toSet())
                 columns.delete(columns.columns().first().last().column.id)
                 repo.removePerson("b", id)
                 assertTrue(columns.columns().first().single().members.isEmpty())

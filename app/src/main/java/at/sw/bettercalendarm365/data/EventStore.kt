@@ -50,7 +50,7 @@ data class Event(
         childColumns = ["accountId", "calendarId"], onDelete = ForeignKey.CASCADE)])
 data class SyncState(val accountId: String, val calendarId: String, val windowStart: String? = null,
     val windowEnd: String? = null, val lastSyncAt: Long? = null, val lastFullSyncAt: Long? = null,
-    val lastError: String? = null) {
+    val lastError: String? = null, @ColumnInfo(defaultValue = "0") val freeBusyUnavailable: Boolean = false) {
     fun covers(day: LocalDate) = windowStart != null && windowEnd != null &&
         day >= LocalDate.parse(windowStart) && day < LocalDate.parse(windowEnd)
 }

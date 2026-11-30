@@ -9,8 +9,8 @@ data class CalendarColumn(@PrimaryKey(autoGenerate = true) val id: Long = 0, val
 @Entity(tableName = "column_calendars", primaryKeys = ["columnId", "accountKey", "calendarId"],
     foreignKeys = [
         ForeignKey(entity = CalendarColumn::class, parentColumns = ["id"], childColumns = ["columnId"], onDelete = ForeignKey.CASCADE),
-        ForeignKey(entity = CalendarRow::class, parentColumns = ["accountKey", "id"],
-            childColumns = ["accountKey", "calendarId"], onDelete = ForeignKey.CASCADE)
+        ForeignKey(entity = Account::class, parentColumns = ["key"],
+            childColumns = ["accountKey"], onDelete = ForeignKey.CASCADE)
     ], indices = [Index("accountKey", "calendarId")])
 data class ColumnMember(val columnId: Long, val accountKey: String, val calendarId: String)
 
@@ -20,9 +20,8 @@ data class ColumnSelection(@Embedded val column: CalendarColumn,
 }
 
 fun columnKeys(columns: List<ColumnSelection>, active: Long?, selected: Set<Pair<String, String>>): Set<Pair<String, String>> {
-    if (columns.isEmpty()) return selected
-    val current = columns.find { it.column.id == active }
-    return (current?.keys ?: columns.flatMap { it.keys }.toSet()).intersect(selected)
+    val current = columns.find { it.column.id == active } ?: return selected
+    return current.keys.intersect(selected)
 }
 
 @Dao
@@ -34,7 +33,15 @@ abstract class ColumnDao {
     @Insert protected abstract suspend fun insert(column: CalendarColumn): Long
     @Update protected abstract suspend fun update(column: CalendarColumn)
     @Insert protected abstract suspend fun insertMembers(rows: List<ColumnMember>)
-    @Query("DELETE FROM column_calendars WHERE columnId=:id") protected abstract suspend fun clearMembers(id: Long)
+    @Query("""INSERT INTO column_calendars(columnId, accountKey, calendarId)
+        SELECT id, :account, :calendar FROM calendar_columns
+        WHERE NOT EXISTS (SELECT 1 FROM column_calendars WHERE accountKey=:account AND calendarId=:calendar)
+        ORDER BY position, id LIMIT 1""")
+    abstract suspend fun assignIfUnfiled(account: String, calendar: String)
+    @Query("DELETE FROM column_calendars WHERE accountKey=:account AND calendarId=:calendar")
+    abstract suspend fun forgetCalendar(account: String, calendar: String)
+    @Query("""DELETE FROM column_calendars WHERE columnId=:id AND EXISTS
+        (SELECT 1 FROM calendars c WHERE c.accountKey=column_calendars.accountKey AND c.id=column_calendars.calendarId)""") protected abstract suspend fun clearMembers(id: Long)
     @Query("DELETE FROM calendar_columns WHERE id=:id") abstract suspend fun delete(id: Long)
     @Query("SELECT * FROM calendars") protected abstract suspend fun calendars(): List<CalendarRow>
 

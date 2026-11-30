@@ -49,7 +49,7 @@ internal fun AddPersonDialog(contacts: List<Contact>, excluded: Set<String>, dis
 
 @Composable
 internal fun PeopleCalendars(label: String, rows: List<CalendarRow>, add: () -> Unit, select: (CalendarRow, Boolean) -> Unit,
-    freeBusy: (CalendarRow) -> Unit, remove: (CalendarRow) -> Unit) {
+    freeBusy: (CalendarRow) -> Unit, remove: (CalendarRow) -> Unit, unavailable: Set<String> = emptySet()) {
     Page(stringResource(R.string.calendars)) {
         Text(label, style = MaterialTheme.typography.titleMedium)
         Button(add) { Text(stringResource(R.string.add_person)) }
@@ -63,6 +63,7 @@ internal fun PeopleCalendars(label: String, rows: List<CalendarRow>, add: () -> 
                     Spacer(Modifier.width(4.dp).height(28.dp).background(tint(row.color)))
                     Column(Modifier.padding(start = 8.dp)) {
                         Text(row.name)
+                        if (row.id in unavailable) Text(stringResource(R.string.free_busy_unavailable), style = MaterialTheme.typography.bodySmall)
                         if (row.isPerson && row.name != row.personAddress) Text(row.personAddress, style = MaterialTheme.typography.bodySmall)
                     }
                 }

@@ -7,6 +7,7 @@ import androidx.room.Room
 import at.sw.bettercalendarm365.data.availabilityLabel
 import at.sw.bettercalendarm365.data.MIGRATION_3_4
 import at.sw.bettercalendarm365.data.MIGRATION_2_3
+import at.sw.bettercalendarm365.data.MIGRATION_5_6
 import at.sw.bettercalendarm365.data.MIGRATION_4_5
 import at.sw.bettercalendarm365.reminders.refreshCalendarSurfaces
 import at.sw.bettercalendarm365.data.MIGRATION_1_2
@@ -25,7 +26,7 @@ open class CalendarApplication : Application() {
     val auth by lazy { MsalAccounts(this) }
     val db by lazy {
         Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
     open val repository: CalendarRepository by lazy {
         CalendarRepository(db, auth, GraphClient(statusLabel = { getString(availabilityLabel(it)) }),

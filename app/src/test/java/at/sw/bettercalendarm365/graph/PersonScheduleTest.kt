@@ -16,6 +16,37 @@ class PersonScheduleTest {
     private val window = DateWindow(day, day.plusDays(43), ZoneOffset.UTC)
     private val person = personCalendar("a", Contact("team+plan@lab.example"))
 
+    @Test fun viennaMidnightsProduceFloatingLocalDatesAcrossSpringTransition() = runBlocking {
+        val zone = ZoneId.of("Europe/Vienna")
+        val first = LocalDate.parse("2026-03-28")
+        val w = DateWindow(first, first.plusDays(3), zone)
+        val blocks = listOf(
+            BusyBlock(Instant.parse("2026-03-27T23:00:00Z"), Instant.parse("2026-03-28T23:00:00Z"), "oof"),
+            BusyBlock(Instant.parse("2026-03-28T23:00:00Z"), Instant.parse("2026-03-29T22:00:00Z"), "oof"),
+            BusyBlock(Instant.parse("2026-03-29T00:00:00Z"), Instant.parse("2026-03-30T00:00:00Z"), "busy"))
+        val rows = scheduleEvents(person, w, { it }) { _, _ -> blocks }
+        assertEquals(listOf(true, true, false), rows.map { it.isAllDay })
+        assertEquals(listOf("2026-03-28", "2026-03-29", null), rows.map { it.allDayStartDate })
+        assertEquals(listOf("2026-03-29", "2026-03-30", null), rows.map { it.allDayEndDate })
+    }
+
+    @Test fun deniedCalendarWithoutScheduleIsUnavailableAndSearchSkipsFallback() = runBlocking {
+        var payload = """{"value":[]}"""
+        val methods = mutableListOf<String>()
+        val client = GraphClient(http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            methods += request.method
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (request.method == "GET") 403 else 200).message("fixture")
+                .body(payload.toResponseBody()).build()
+        }.build())
+        assertTrue(runCatching { client.calendarView("fixture", person, window) }.exceptionOrNull() is FreeBusyUnavailable)
+        assertTrue(client.calendarView("fixture", person, window, allowSchedule = false).isEmpty())
+        assertEquals(listOf("GET", "POST", "GET"), methods)
+        payload = """{"value":[{"scheduleId":"${person.personAddress}","scheduleItems":[]}]}"""
+        assertTrue(runCatching { client.calendarView("fixture", person, window) }.exceptionOrNull() is FreeBusyUnavailable)
+    }
+
     @Test fun directPersonUsesCalendarViewWithLiteralAtAndEncodedPlus() = runBlocking {
         val http = OkHttpClient.Builder().addInterceptor {
             val request = it.request()

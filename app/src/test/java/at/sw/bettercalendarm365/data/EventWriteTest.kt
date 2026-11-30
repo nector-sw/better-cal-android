@@ -52,6 +52,17 @@ class EventWriteTest {
     }
     @After fun close() { server.close(); db.close() }
 
+    @Test fun graphWritesUseWindowsZonesForBothTimesAndRecurrence() {
+        for ((iana, windows) in mapOf("Europe/Vienna" to "W. Europe Standard Time",
+            "America/Los_Angeles" to "Pacific Standard Time", "UTC" to "UTC")) {
+            val body = draft.copy(repeat = RepeatRule("weekly")).write(ZoneId.of(iana), account).body!!
+            for (field in listOf("start", "end"))
+                assertEquals(windows, body.getValue(field).jsonObject.getValue("timeZone").jsonPrimitive.content)
+            assertEquals(windows, body.getValue("recurrence").jsonObject.getValue("range").jsonObject
+                .getValue("recurrenceTimeZone").jsonPrimitive.content)
+        }
+    }
+
     @Test fun requestShapesAndImmediateRoomChanges() = runBlocking {
         assertEquals(listOf(calendar), repo.writableCalendars.first())
         enqueue(event("Created"))
@@ -161,7 +172,9 @@ class EventWriteTest {
     }
 
     @Test fun ambiguousCreateChecksTransactionBeforeAnotherPost() = runBlocking {
+        val self = Attendee("", account.upn!!, "required", "")
         val applied = Json.parseToJsonElement(event("Exists")).jsonObject.toEvent("a", calendar.id)
+            .copy(attendees = Json.encodeToString(listOf(self)), isOnlineMeeting = true)
         var posts = 0
         var checks = 0
         val service = object : CalendarService by graph {
@@ -169,8 +182,10 @@ class EventWriteTest {
                 posts++
                 throw java.net.SocketTimeoutException()
             }
-            override suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String): Event {
+            override suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String, window: ClosedRange<Instant>): Event {
                 checks++
+                assertEquals(draft.start.atZone(zone).minusDays(1).toInstant(), window.start)
+                assertEquals(draft.end.atZone(zone).plusDays(1).toInstant(), window.endInclusive)
                 assertTrue(transaction.isNotBlank())
                 return applied
             }
@@ -183,8 +198,8 @@ class EventWriteTest {
         assertEquals(1, checks)
         assertEquals(applied, cached().single())
 
-        val another = draft.copy(transactionId = java.util.UUID.randomUUID().toString())
-        val changed = another.copy(subject = "Edited after timeout")
+        val another = draft.copy(teams = true, transactionId = java.util.UUID.randomUUID().toString())
+        val changed = another.moveStart(draft.start.plusDays(8)).copy(subject = "Edited after timeout")
         assertTrue(runCatching {
             repo.writeEvent(calendar, null, { a, _ -> another.write(zone, a) }) { true }
         }.exceptionOrNull() is IOException)
@@ -197,6 +212,9 @@ class EventWriteTest {
             repo.writeEvent(calendar, null, { a, _ -> changed.write(zone, a) }) { true }
         }.exceptionOrNull() as RecoveredCreate
         assertEquals(applied, recovered.event)
+        val next = changed.afterRecovery(recovered.event, account).write(zone, account, recovered.event)
+        assertFalse(next.body!!.containsKey("attendees"))
+        assertEquals(changed.subject, next.body.getValue("subject").jsonPrimitive.content)
         assertEquals(2, posts)
     }
 }

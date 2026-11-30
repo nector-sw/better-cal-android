@@ -50,6 +50,7 @@ class CalendarRepositoryTest {
     private var eventIds = listOf("a", "b")
     private val windows = mutableListOf<Pair<String, DateWindow>>()
     private var failingCalendar: String? = null
+    private var unavailable = false
     private var failFull = false
     private var calendarChallenge: String? = null
     private val claimsReceived = mutableListOf<String?>()
@@ -77,8 +78,9 @@ class CalendarRepositoryTest {
         }
         repo = CalendarRepository(db, auth, object : CalendarService by GraphClient() {
             override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant) =
-                addresses.also { require(it.size <= 8) }.map { PersonSchedule(it, listOf(BusyBlock(from, from.plusSeconds(900), "tentative"))) }
-            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean): List<Event> {
+                addresses.also { require(it.size <= 8 && it.all(::validAddress)) }.map { PersonSchedule(it, listOf(BusyBlock(from, from.plusSeconds(900), "tentative"))) }
+            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean, include: (Event) -> Boolean): List<Event> {
+                if (calendar.isPerson && unavailable && allowSchedule) throw FreeBusyUnavailable()
                 windows.add(calendar.id to window)
                 if (token == "cached") calendarChallenge?.let { throw GraphFailure(401, it) }
                 if (token == "fresh" && "bare" in rejected) throw GraphFailure(401)
@@ -108,6 +110,53 @@ class CalendarRepositoryTest {
 
     private suspend fun signIn(key: String) = repo.signIn(key) { Identity("identity", "test@lab.example", 1000L) }
 
+    @Test fun unavailablePersonHasNoStaleEventsOrPartialSyncErrorAndCanRecover() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val contact = Contact("desk@lab.example")
+        val id = personCalendar(key, contact).id
+        repo.addPerson(key, contact)
+        unavailable = true
+        repo.refresh(key)
+        val state = db.events().state(key, id)!!
+        assertTrue(state.freeBusyUnavailable)
+        assertNull(state.lastError)
+        val window = DateWindow.near(LocalDate.now(clock), clock.zone)
+        assertTrue(repo.entries(window).first().none { it.event.calendarId == id })
+        assertTrue(repo.extend("test", false, window, DateWindow.full(LocalDate.now(clock), clock.zone)).complete)
+        unavailable = false
+        repo.refresh(key)
+        assertFalse(db.events().state(key, id)!!.freeBusyUnavailable)
+    }
+
+    @Test fun newSelectionsJoinFirstColumnAndMembershipOutlivesDiscoveryAndSignOut() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.columns.save(0, "First", emptySet(), "Calendar")
+        repo.columns.save(null, "Second", setOf(key to "one"), "Calendar")
+        repo.select(key, "two", true)
+        repo.addPerson(key, Contact("lab@team.example"))
+        val firstKeys = setOf(key to "two", key to "person:lab@team.example")
+        val original = remote
+        remote = emptyList()
+        repo.refresh(key)
+        assertEquals(firstKeys, repo.columns.columns().first().first().keys)
+        val second = repo.columns.columns().first().last()
+        repo.columns.save(second.column.id, "Renamed", emptySet(), "Calendar")
+        repo.signOut(key)
+        assertTrue(repo.entries(DateWindow.near(LocalDate.now(clock), clock.zone)).first().isEmpty())
+        remote = original
+        signIn(key)
+        val columns = repo.columns.columns().first()
+        assertEquals(firstKeys, columns.first().keys)
+        assertEquals(setOf(key to "one"), columns.last().keys)
+        val unfiled = key to "two"
+        repo.select(key, "two", true)
+        repo.columns.save(columns.first().column.id, "First", firstKeys - unfiled, "Calendar")
+        val selected = repo.selectedCalendars.first().map { it.accountKey to it.id }.toSet()
+        assertTrue(unfiled in columnKeys(repo.columns.columns().first(), null, selected))
+    }
+
     @Test fun personSurvivesDiscoveryAndFreeBusyCombinesOnlyOwnDefaultWithRequestedSchedules() = runBlocking {
         val key = add("Lab")
         signIn(key)
@@ -122,8 +171,11 @@ class CalendarRepositoryTest {
         assertEquals("tentative", result.last().blocks!!.single().status)
         repo.select(key, "one", false)
         assertNull(repo.freeBusy(key, emptyList(), day).single().blocks)
-        val attendees = (1..10).map { "room$it@lab.example" }
-        assertEquals(attendees, repo.freeBusy(key, attendees, day).drop(1).map { it.address })
+        val attendees = (1..10).map { "room$it@lab.example" } + "invalid"
+        val mixed = repo.freeBusy(key, attendees, day).drop(1)
+        assertEquals(attendees, mixed.map { it.address })
+        assertTrue(mixed.dropLast(1).all { it.blocks != null })
+        assertNull(mixed.last().blocks)
     }
 
     @Test fun syncMergesSelectionAndIsolatesIdenticalRemoteIdsByAccount() = runBlocking {

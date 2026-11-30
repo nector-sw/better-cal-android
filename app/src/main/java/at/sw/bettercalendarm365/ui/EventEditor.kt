@@ -98,6 +98,7 @@ import java.time.*
     var address by rememberSaveable { mutableStateOf("") }
     var categories by rememberSaveable { mutableStateOf(initial.categories.joinToString("; ")) }
     var choosing by remember { mutableStateOf(false) }
+    val personalOnly = original?.organized() == false
     val validTime = draft.validTimes(ZoneId.systemDefault())
     val rule = draft.repeat
     val validRepeat = rule.pattern == "none" || (rule.interval > 0 && (rule.range != "numbered" || rule.count > 0) &&
@@ -111,71 +112,73 @@ import java.time.*
             TextButton(back, enabled = !busy) { Text(stringResource(R.string.back)) }
             Text(stringResource(if (original == null) R.string.new_event else R.string.edit_event), Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge)
-            Button({ save(draft) }, enabled = online && !busy && calendar != null && draft.subject.isNotBlank() &&
-                validTime && validRepeat && address.isBlank()) { Text(stringResource(R.string.save_event)) }
+            Button({ save(draft) }, enabled = online && !busy && calendar != null && (personalOnly ||
+                (draft.subject.isNotBlank() && validTime && validRepeat && address.isBlank()))) { Text(stringResource(R.string.save_event)) }
         }
         if (!online) Section(stringResource(R.string.offline_write))
         error?.let { Section(it) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box {
-                val account = accounts.find { it.key == calendar?.accountKey }
-                val name = calendar?.let { listOfNotNull(account?.label, it.name).joinToString(" · ") } ?: stringResource(R.string.no_writable)
-                OutlinedButton({ choosing = true }, enabled = original == null && targets.isNotEmpty() && !busy) { Text(name) }
-                DropdownMenu(choosing, { choosing = false }) {
-                    accounts.forEach { a ->
-                        val rows = targets.filter { it.accountKey == a.key }
-                        if (rows.isNotEmpty()) Text(a.label, Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
-                        rows.forEach { c -> DropdownMenuItem({ Text(c.name) }, { select(c); choosing = false }) }
+            if (!personalOnly) {
+                Box {
+                    val account = accounts.find { it.key == calendar?.accountKey }
+                    val name = calendar?.let { listOfNotNull(account?.label, it.name).joinToString(" · ") } ?: stringResource(R.string.no_writable)
+                    OutlinedButton({ choosing = true }, enabled = original == null && targets.isNotEmpty() && !busy) { Text(name) }
+                    DropdownMenu(choosing, { choosing = false }) {
+                        accounts.forEach { a ->
+                            val rows = targets.filter { it.accountKey == a.key }
+                            if (rows.isNotEmpty()) Text(a.label, Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
+                            rows.forEach { c -> DropdownMenuItem({ Text(c.name) }, { select(c); choosing = false }) }
+                        }
                     }
                 }
-            }
-            Field(R.string.subject, draft.subject) { draft = draft.copy(subject = it) }
-            Toggle(R.string.all_day, draft.allDay) { on ->
-                draft = if (on) draft.copy(allDay = true, start = draft.start.toLocalDate().atStartOfDay(),
-                    end = maxOf(draft.start.toLocalDate().plusDays(1), draft.end.toLocalDate()).atStartOfDay())
-                else draft.copy(allDay = false)
-            }
-            DateTimeField(R.string.start_event, draft.start, draft.allDay) { draft = draft.moveStart(it) }
-            DateTimeField(if (draft.allDay) R.string.end_exclusive else R.string.end_event, draft.end, draft.allDay) { draft = draft.copy(end = it) }
-            if (!validTime) Text(stringResource(R.string.invalid_dates), color = MaterialTheme.colorScheme.error)
-            Toggle(R.string.teams, draft.teams, original == null) { draft = draft.copy(teams = it) }
-            if (draft.people.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                draft.people.forEach { p ->
-                    val label = stringResource(R.string.remove_person, p.address)
-                    InputChip(false, { draft = draft.copy(people = draft.people - p) }, label = { Text(p.address) },
-                        modifier = Modifier.semantics { contentDescription = label }, trailingIcon = { Text("×") })
+                Field(R.string.subject, draft.subject) { draft = draft.copy(subject = it) }
+                Toggle(R.string.all_day, draft.allDay) { on ->
+                    draft = if (on) draft.copy(allDay = true, start = draft.start.toLocalDate().atStartOfDay(),
+                        end = maxOf(draft.start.toLocalDate().plusDays(1), draft.end.toLocalDate()).atStartOfDay())
+                    else draft.copy(allDay = false)
                 }
-            }
-            val validAddress = android.util.Patterns.EMAIL_ADDRESS.matcher(address.trim()).matches()
-            fun addTyped() { if (validAddress) add(Attendee("", address.trim(), "required", "")) }
-            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text(stringResource(R.string.add_attendees)) }, placeholder = { Text(stringResource(R.string.address)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { addTyped() }))
-            if (address.isNotBlank()) {
-                TextButton(::addTyped, enabled = validAddress) { Text(stringResource(R.string.add_attendee)) }
-                for (p in remember(contacts, address) { suggestions(contacts, address) }) {
-                    TextButton({ add(Attendee(p.name, p.address, "required", "")) }) { Text(listOf(p.name, p.address).filter(String::isNotBlank).joinToString(" · ")) }
+                DateTimeField(R.string.start_event, draft.start, draft.allDay) { draft = draft.moveStart(it) }
+                DateTimeField(if (draft.allDay) R.string.end_exclusive else R.string.end_event, draft.end, draft.allDay) { draft = draft.copy(end = it) }
+                if (!validTime) Text(stringResource(R.string.invalid_dates), color = MaterialTheme.colorScheme.error)
+                Toggle(R.string.teams, draft.teams, original == null) { draft = draft.copy(teams = it) }
+                if (draft.people.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    draft.people.forEach { p ->
+                        val label = stringResource(R.string.remove_person, p.address)
+                        InputChip(false, { draft = draft.copy(people = draft.people - p) }, label = { Text(p.address) },
+                            modifier = Modifier.semantics { contentDescription = label }, trailingIcon = { Text("×") })
+                    }
                 }
-            }
-            var checking by rememberSaveable { mutableStateOf(false) }
-            OutlinedButton({ checking = true }, enabled = calendar != null && online && validTime && address.isBlank()) {
-                Text(stringResource(R.string.show_free_busy))
-            }
-            if (checking && calendar != null) {
-                val duration = if (draft.allDay) 30 else Duration.between(draft.start, draft.end).toMinutes()
-                    .coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
-                EditorAvailability(calendar.accountKey, draft.people.map { it.address }, draft.start.toLocalDate(), duration,
-                    freeBusy, { checking = false }) { start, end ->
-                    draft = draft.copy(start = start, end = end, allDay = false)
-                    checking = false
+                val validAddress = android.util.Patterns.EMAIL_ADDRESS.matcher(address.trim()).matches()
+                fun addTyped() { if (validAddress) add(Attendee("", address.trim(), "required", "")) }
+                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(stringResource(R.string.add_attendees)) }, placeholder = { Text(stringResource(R.string.address)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addTyped() }))
+                if (address.isNotBlank()) {
+                    TextButton(::addTyped, enabled = validAddress) { Text(stringResource(R.string.add_attendee)) }
+                    for (p in remember(contacts, address) { suggestions(contacts, address) }) {
+                        TextButton({ add(Attendee(p.name, p.address, "required", "")) }) { Text(listOf(p.name, p.address).filter(String::isNotBlank).joinToString(" · ")) }
+                    }
                 }
+                var checking by rememberSaveable { mutableStateOf(false) }
+                OutlinedButton({ checking = true }, enabled = calendar != null && online && validTime && address.isBlank()) {
+                    Text(stringResource(R.string.show_free_busy))
+                }
+                if (checking && calendar != null) {
+                    val duration = if (draft.allDay) 30 else Duration.between(draft.start, draft.end).toMinutes()
+                        .coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+                    EditorAvailability(calendar.accountKey, draft.people.map { it.address }, draft.start.toLocalDate(), duration,
+                        freeBusy, { checking = false }) { start, end ->
+                        draft = draft.copy(start = start, end = end, allDay = false)
+                        checking = false
+                    }
+                }
+                Field(R.string.location, draft.location) { draft = draft.copy(location = it) }
+                val locked = original?.bodyLocked() == true
+                Field(R.string.description, draft.body, !locked, multiline = true) { draft = draft.copy(body = it) }
+                if (locked) Text(stringResource(R.string.body_locked))
             }
-            Field(R.string.location, draft.location) { draft = draft.copy(location = it) }
-            val locked = original?.bodyLocked() == true
-            Field(R.string.description, draft.body, !locked, multiline = true) { draft = draft.copy(body = it) }
-            if (locked) Text(stringResource(R.string.body_locked))
             Choice(R.string.show_as, draft.showAs, mapOf("free" to R.string.free_label, "tentative" to R.string.tentative,
                 "busy" to R.string.busy_label, "oof" to R.string.oof_label, "workingElsewhere" to R.string.elsewhere_label)) { draft = draft.copy(showAs = it) }
             Choice(R.string.sensitivity, draft.sensitivity, mapOf("normal" to R.string.normal_label, "personal" to R.string.personal_label,
@@ -186,7 +189,7 @@ import java.time.*
                 draft = draft.copy(categories = it.split(';', ',').map(String::trim).filter(String::isNotBlank).distinctBy(String::lowercase).take(25))
             }
             if (original == null) RepeatFields(rule, draft.start.toLocalDate()) { draft = draft.copy(repeat = it) }
-            else if (original.seriesChoice() || original.type == "seriesMaster") Section(stringResource(R.string.series_event))
+            else if (!personalOnly && (original.seriesChoice() || original.type == "seriesMaster")) Section(stringResource(R.string.series_event))
             if (!validRepeat) Text(stringResource(R.string.invalid_repeat), color = MaterialTheme.colorScheme.error)
         }
     }

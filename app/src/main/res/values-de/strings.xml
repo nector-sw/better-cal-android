@@ -40,4 +40,6 @@
   <string name="alarm_settings">Alarmeinstellungen</string>
   <string name="tomorrow">Morgen</string>
   <string name="widget_empty">Keine Termine</string>
+    <string name="remove_cancelled">Aus Kalender entfernen</string>
+    <string name="free_busy_unavailable">Frei/Gebucht nicht verfügbar</string>
 </resources>

@@ -43,7 +43,7 @@ class CalendarWorkerTest {
                     List<PersonSchedule> = error("Unexpected schedule request")
                 override suspend fun me(token: String) = GraphUser("a", "test@lab.example")
                 override suspend fun calendars(token: String) = listOf(GraphCalendar("one", "Team", isDefaultCalendar = true))
-                override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean) = emptyList<Event>()
+                override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean, include: (Event) -> Boolean) = emptyList<Event>()
             }
             app.fixture = CalendarRepository(db, auth, service)
             suspend fun runWorker() = TestListenableWorkerBuilder<CalendarWorker>(app).build().doWork()

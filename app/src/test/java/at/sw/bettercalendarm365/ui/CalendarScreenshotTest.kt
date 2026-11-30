@@ -72,7 +72,7 @@ class CalendarScreenshotTest {
                 }) {
                     when (view) {
                         CalendarView.Agenda -> AgendaView(rows, window.copy(first = today), {})
-                        CalendarView.Week -> TimeGrid(rows, today.minusDays(1), 7, now, {})
+                        CalendarView.Week -> TimeGrid(rows + row("Projektwoche", 3, 10, 5 * 1440), today.minusDays(1), 7, now, {})
                         else -> MonthView(rows, today, now) {}
                     }
                 }

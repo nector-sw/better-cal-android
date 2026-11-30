@@ -50,4 +50,7 @@
   <string name="widget_empty">Keine Termine</string>
     <string name="remove_cancelled">Aus Kalender entfernen</string>
     <string name="free_busy_unavailable">Frei/Gebucht nicht verfügbar</string>
+    <string name="grid_until">bis %1$s</string>
+    <string name="grid_continued">Fortsetzung</string>
+    <string name="grid_show_fewer">Weniger anzeigen</string>
 </resources>

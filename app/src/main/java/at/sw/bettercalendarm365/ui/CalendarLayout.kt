@@ -33,7 +33,7 @@ internal fun slots(rows: List<Entry>, day: LocalDate, zone: ZoneId): List<Slot> 
         ends.clear()
         group.clear()
     }
-    for (entry in onDay(rows, day, zone).filterNot { it.event.isAllDay }) {
+    for (entry in onDay(rows, day, zone).filterNot { it.event.isAllDay || isGridBar(it, zone) }) {
         val from = entry.event.start(zone)
         val to = entry.event.end(zone)
         val start = if (from.toLocalDate() < day) 0 else from.toLocalTime().toSecondOfDay() / 60

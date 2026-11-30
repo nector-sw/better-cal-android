@@ -50,4 +50,7 @@
   <string name="widget_empty">No events</string>
     <string name="remove_cancelled">Remove from calendar</string>
     <string name="free_busy_unavailable">Free/busy unavailable</string>
+    <string name="grid_until">until %1$s</string>
+    <string name="grid_continued">Continued</string>
+    <string name="grid_show_fewer">Show fewer</string>
 </resources>

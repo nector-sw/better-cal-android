@@ -108,7 +108,7 @@ internal fun calendarTint(value: String?): Color? {
     }
 }
 
-private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Modifier =
+internal fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Modifier =
     if (create == null) this else pointerInput(day, create) { detectTapGestures(onLongPress = { create(day) }) }
 
 @Composable internal fun Section(text: String, modifier: Modifier = Modifier) {
@@ -119,7 +119,8 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
 
 @Composable internal fun TimeGrid(rows: List<Entry>, first: LocalDate, count: Int, now: ZonedDateTime,
     open: (Entry) -> Unit, create: ((LocalDateTime) -> Unit)? = null, createDay: ((LocalDate) -> Unit)? = null) {
-    val days = List(count) { first.plusDays(it.toLong()) }
+    if (count < 1) return
+    val days = remember(first, count) { List(count) { first.plusDays(it.toLong()) } }
     val zone = now.zone
     val locale = LocalConfiguration.current.locales[0]
     val fmt = DateTimeFormatter.ofPattern("EEE d", locale)
@@ -135,9 +136,7 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
     Row(Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
         Text(stringResource(R.string.grid_all_day), Modifier.width(gutter).padding(start = 2.dp), maxLines = 1,
             style = MaterialTheme.typography.labelSmall)
-        for (day in days) Column(Modifier.weight(1f)) {
-            onDay(rows, day, zone).filter { it.event.isAllDay }.forEach { Chip(it, Modifier.fillMaxWidth(), open) }
-        }
+        AllDayStrip(rows, days, zone, Modifier.weight(1f), open)
     }
     HorizontalDivider()
     Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
@@ -164,10 +163,13 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
         })
         Spacer(Modifier.width(1.dp).fillMaxHeight().background(line))
         repeat(24) { HorizontalDivider(Modifier.offset(y = hour * it), color = line) }
-        for (slot in slots(rows, day, zone)) {
+        val until = stringResource(R.string.grid_until)
+        val continued = stringResource(R.string.grid_continued)
+        for (slot in remember(rows, day, zone) { slots(rows, day, zone) }) {
             val w = width / slot.lanes
+            val label = slotTimeLabel(slot.entry, day, zone, until, continued)
             Chip(slot.entry, Modifier.offset(x = w * slot.lane, y = hour * (slot.start / 60f))
-                .size(w, maxOf(hour * ((slot.end - slot.start) / 60f), 18.dp)), open, timed = true, showTime = w >= 36.dp, zone = zone)
+                .size(w, maxOf(hour * ((slot.end - slot.start) / 60f), 18.dp)), open, timed = true, showTime = w >= 36.dp, zone = zone, timeLabel = label)
         }
         if (day == now.toLocalDate()) HorizontalDivider(Modifier.offset(y = hour * (now.toLocalTime().toSecondOfDay() / 3600f)),
             thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
@@ -175,12 +177,12 @@ private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Mo
 }
 
 @Composable internal fun Chip(entry: Entry, modifier: Modifier, open: (Entry) -> Unit, timed: Boolean = false,
-    showTime: Boolean = true, zone: ZoneId = ZoneId.systemDefault()) {
+    showTime: Boolean = true, zone: ZoneId = ZoneId.systemDefault(), timeLabel: String? = null) {
     val color = tint(entry.color)
     Row(modifier.padding(1.dp).clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = .22f))
         .clickable { open(entry) }) {
         Column(Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) {
-            if (timed && showTime) Text(entry.event.start(zone).format(hourFormat), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
+            if (timed && showTime) Text(timeLabel ?: entry.event.start(zone).format(hourFormat), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
             Text(title(entry.event), style = MaterialTheme.typography.labelSmall,
                 maxLines = if (timed && showTime) 2 else 1, overflow = TextOverflow.Ellipsis)
         }

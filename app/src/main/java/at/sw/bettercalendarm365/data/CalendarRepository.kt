@@ -8,6 +8,8 @@ import at.sw.bettercalendarm365.graph.GraphFailure
 import com.microsoft.identity.client.exception.MsalException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
 import java.time.*
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import java.io.IOException
 import java.util.UUID
@@ -32,6 +34,57 @@ class CalendarRepository(
         require(input.valid)
         dao.insert(Account(UUID.randomUUID().toString(), input.label.trim(),
             input.clientId.trim().lowercase(), input.tenant.trim().lowercase()))
+    }
+
+    val columns = db.columns()
+    fun contacts(key: String) = db.events().contacts(key).map(::rankedContacts).flowOn(Dispatchers.Default)
+
+    suspend fun addPerson(key: String, contact: Contact) = perform(key) { account ->
+        val row = personCalendar(key, contact)
+        if (row.personAddress.equals(account.upn, true) || dao.snapshot(key).any { it.id == row.id }) return@perform
+        dao.insertCalendars(listOf(row))
+        if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
+    }
+
+    suspend fun removePerson(key: String, id: String) = perform(key) {
+        dao.deleteCalendars(dao.snapshot(key).filter { it.isPerson && it.id == id })
+    }
+
+    suspend fun freeBusy(accountId: String, addresses: List<String>, day: LocalDate): List<PersonSchedule> {
+        val account = requireNotNull(dao.account(accountId))
+        val own = canonicalAddress(account.upn.orEmpty())
+        val people = addresses.map(::canonicalAddress).distinct().filter { it != own }
+        require(people.size <= 8 && people.all(::validAddress))
+        val w = DateWindow(day, day.plusDays(1), clock.zone)
+        val self = db.withTransaction {
+            val primary = dao.snapshot(accountId).find { it.isDefault && it.selected && !it.isPerson }
+            val state = primary?.let { db.events().state(accountId, it.id) }
+            val blocks = if (state?.covers(day) == true && state.lastError == null) {
+                db.events().ownRange(accountId, primary.id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
+                    .filter { !it.isCancelled && it.showAs != "free" && it.responseStatus != "declined" }
+                    .map { BusyBlock(it.start(clock.zone).toInstant(), it.end(clock.zone).toInstant(), it.showAs) }
+            } else null
+            PersonSchedule(own, blocks)
+        }
+        if (people.isEmpty()) return listOf(self)
+        val remote = try {
+            Session(account).read { graph.getSchedule(it, people, w.start, w.end) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            if (failure !is IOException && failure !is MsalException && !requiresUi(failure)) throw failure
+            people.map { PersonSchedule(it, null) }
+        }
+        return listOf(self) + remote
+    }
+
+    private suspend fun clearIdentityData(key: String) {
+        val rows = dao.snapshot(key)
+        dao.deleteCalendars(rows.filterNot { it.isPerson })
+        for (person in rows.filter { it.isPerson }) {
+            db.events().clear(key, person.id)
+            db.events().reset(key, person.id)
+        }
     }
 
     val selectedCalendars = dao.selectedCalendars()
@@ -91,7 +144,7 @@ class CalendarRepository(
             displayName = if (changed) null else old.displayName,
             expiresAt = identity.expiresAt, pendingClaims = null, state = AccountState.SIGNED_IN, lastError = null)
         db.withTransaction {
-            if (changed) dao.clear(key)
+            if (changed) clearIdentityData(key)
             dao.update(account)
         }
         synchronize(account)
@@ -109,11 +162,11 @@ class CalendarRepository(
                     it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId)
             }
             val ids = rows.mapTo(mutableSetOf()) { it.id }
-            dao.deleteCalendars(previous.values.filter { it.id !in ids })
+            dao.deleteCalendars(previous.values.filter { it.id !in ids && !it.isPerson })
             dao.insertCalendars(rows)
             dao.update(account.copy(expiresAt = session.expiresAt, pendingClaims = null, upn = me.userPrincipalName, displayName = me.displayName,
                 state = AccountState.SIGNED_IN, lastError = null))
-            rows.filter { it.selected }
+            (rows + previous.values.filter { it.isPerson }).filter { it.selected }
         }
         for (calendar in selected) syncCalendar(session, calendar)
     }
@@ -203,7 +256,7 @@ class CalendarRepository(
     suspend fun signOut(key: String) = perform(key) { account ->
         release(account)
         db.withTransaction {
-            dao.clear(key)
+            clearIdentityData(key)
             dao.update(account.copy(msalId = null, pendingClaims = null, expiresAt = null, displayName = null,
                 state = AccountState.SIGN_IN_NEEDED, lastError = null))
         }

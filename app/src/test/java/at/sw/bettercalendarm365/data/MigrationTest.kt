@@ -14,6 +14,21 @@ import org.robolectric.annotation.Config
 class MigrationTest {
     @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), CalendarDatabase::class.java)
 
+    @Test fun versionTwoCalendarsKeepSelectionAndGetSafeDefaults() {
+        val name = "people-upgrade"
+        helper.createDatabase(name, 2).use {
+            it.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
+            it.execSQL("INSERT INTO calendars(accountKey,id,name,canEdit,isDefault,selected) VALUES ('a','c','Team',0,1,1)")
+        }
+        helper.runMigrationsAndValidate(name, 3, true, MIGRATION_PEOPLE).use { db ->
+            db.query("SELECT selected,isPerson FROM calendars").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+                assertEquals(0, it.getInt(1))
+            }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {

@@ -13,6 +13,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -58,11 +60,12 @@ private class RetryBudget {
     }
 }
 
-class GraphFailure(val status: Int, val claims: String? = null) : IOException("Graph HTTP $status")
+class GraphFailure(val status: Int, val claims: String? = null, val errorCode: String? = null) : IOException("Graph HTTP $status")
 
 interface CalendarService {
     suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
         include: (Event) -> Boolean = { true }): List<Event>
+    suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule>
     suspend fun me(token: String): GraphUser
     suspend fun calendars(token: String): List<GraphCalendar>
 }
@@ -70,6 +73,7 @@ interface CalendarService {
 class GraphClient(
     private val base: HttpUrl = "https://graph.microsoft.com/v1.0/".toHttpUrl(),
     http: OkHttpClient = OkHttpClient(),
+    private val statusLabel: (String) -> String = { it },
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) : CalendarService {
     private val client = http.newBuilder()
@@ -113,13 +117,30 @@ class GraphClient(
     override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
         include: (Event) -> Boolean): List<Event> {
         val route = calendar.groupId?.let { arrayOf("me", "calendarGroups", it) } ?: arrayOf("me")
-        val url = endpoint(*route, "calendars", calendar.id, "calendarView", fields = EVENT_FIELDS).newBuilder()
-            .addQueryParameter("startDateTime", window.start.toString())
+        val builder = if (calendar.isPerson) {
+            val address = java.net.URLEncoder.encode(calendar.personAddress, "UTF-8").replace("%40", "@")
+            base.newBuilder().addPathSegment("users").addEncodedPathSegment(address).addPathSegments("calendar/calendarView")
+                .addQueryParameter("\$select", EVENT_FIELDS)
+        } else endpoint(*route, "calendars", calendar.id, "calendarView", fields = EVENT_FIELDS).newBuilder()
+        val url = builder.addQueryParameter("startDateTime", window.start.toString())
             .addQueryParameter("endDateTime", window.end.toString())
             .addQueryParameter("\$top", "250").build()
-        return pages<JsonObject, Event>(url, token, RetryBudget(), events = true) {
-            it.toEvent(calendar.accountKey, calendar.id).takeIf(include)
+        try {
+            return pages<JsonObject, Event>(url, token, RetryBudget(), events = true) {
+                it.toEvent(calendar.accountKey, calendar.id).takeIf(include)
+            }
+        } catch (failure: GraphFailure) {
+            if (!calendar.isPerson || (failure.status !in setOf(403, 404) && failure.errorCode != "ErrorAccessDenied")) throw failure
+            return scheduleEvents(calendar, window, statusLabel) { from, until ->
+                getSchedule(token, listOf(calendar.personAddress), from, until).single().blocks ?: throw failure
+            }.filter(include)
         }
+    }
+
+    override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule> {
+        val url = base.newBuilder().addPathSegments("me/calendar/getSchedule").build()
+        val raw = get(url, token, RetryBudget(), events = true, body = scheduleRequest(addresses, from, until))
+        return parseSchedules(raw, addresses, from, until)
     }
 
     private suspend inline fun <reified T, R : Any> pages(first: HttpUrl, token: String, budget: RetryBudget,
@@ -137,8 +158,9 @@ class GraphClient(
         return result
     }
 
-    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false): String {
+    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false, body: String? = null): String {
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
+            .apply { if (body != null) post(body.toRequestBody("application/json".toMediaType())) }
             .apply { if (events) header("Prefer", "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"") }.build()
         for (attempt in 0..3) {
             val response = try {
@@ -148,7 +170,7 @@ class GraphClient(
                 continue
             }
             response.body?.let { return it }
-            val failure = GraphFailure(response.code, response.claims)
+            val failure = GraphFailure(response.code, response.claims, response.errorCode)
             if (response.code !in setOf(429, 503, 504)) throw failure
             pause(budget.nextWait(failure, response.retryAfter, attempt))
         }
@@ -156,7 +178,7 @@ class GraphClient(
     }
 }
 
-internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?, val claims: String?)
+internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?, val claims: String?, val errorCode: String? = null)
 
 internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
@@ -167,7 +189,11 @@ internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellabl
             continuation.resumeWith(runCatching {
                 response.use {
                     GraphResponse(it.code, it.header("Retry-After"), if (it.isSuccessful) it.body.string() else null,
-                        if (it.code == 401) decodeClaims(it.headers("WWW-Authenticate")) else null)
+                        if (it.code == 401) decodeClaims(it.headers("WWW-Authenticate")) else null,
+                        if (it.isSuccessful) null else runCatching {
+                            val error = Json.parseToJsonElement(it.peekBody(8192).string()) as? JsonObject
+                            ((error?.get("error") as? JsonObject)?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content
+                        }.getOrNull())
                 }
             })
         }

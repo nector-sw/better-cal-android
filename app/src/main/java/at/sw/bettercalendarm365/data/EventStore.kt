@@ -28,6 +28,7 @@ data class Event(
     val joinUrl: String? = null, val webLink: String? = null, val categories: String = "[]",
     val bodyText: String = "", val lastModified: String? = null, val changeKey: String? = null,
     val searchText: String = "", val bodySearchText: String = "",
+    @ColumnInfo(defaultValue = "0") val isFreeBusy: Boolean = false,
 ) {
     fun sameId(other: Event) = accountId == other.accountId && calendarId == other.calendarId && eventId == other.eventId
     fun start(zone: ZoneId): ZonedDateTime = allDayStartDate?.let { LocalDate.parse(it).atStartOfDay(zone) }
@@ -70,7 +71,7 @@ object EventSearch {
         if (bounded.length < 2) return emptyList()
         return normalize(bounded).split(spaces).filter(String::isNotBlank).take(10).distinct()
     }
-    fun matches(e: Event, tokens: List<String>, body: Boolean) = tokens.isNotEmpty() && tokens.all {
+    fun matches(e: Event, tokens: List<String>, body: Boolean) = !e.isFreeBusy && tokens.isNotEmpty() && tokens.all {
         it in e.searchText || (body && it in e.bodySearchText)
     }
     fun escape(token: String) = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -87,6 +88,8 @@ private const val ENTRIES = """SELECT e.*, c.name AS calendarName, c.color, a.la
 
 @Dao
 interface EventDao {
+    @Query("SELECT organizerName, organizerAddress, attendees FROM events WHERE accountId=:account AND NOT isFreeBusy")
+    fun contacts(account: String): Flow<List<EventContacts>>
     @Upsert suspend fun put(rows: List<Event>)
     @Upsert suspend fun save(state: SyncState)
     @Query("SELECT * FROM sync_state") fun states(): Flow<List<SyncState>>
@@ -102,6 +105,8 @@ interface EventDao {
     suspend fun trim(key: String, id: String, first: String, until: String, start: Long, end: Long)
     @Query(ENTRIES + OVERLAP + " ORDER BY startUtcMillis, eventId")
     fun range(first: String, until: String, start: Long, end: Long): Flow<List<Entry>>
+    @Query("SELECT * FROM events WHERE accountId=:key AND calendarId=:id AND " + OVERLAP)
+    suspend fun ownRange(key: String, id: String, first: String, until: String, start: Long, end: Long): List<Event>
     @RawQuery(observedEntities = [Event::class, CalendarRow::class, Account::class])
     fun query(query: SupportSQLiteQuery): Flow<List<Entry>>
 }
@@ -130,7 +135,7 @@ fun EventDao.search(query: String, body: Boolean, window: DateWindow, now: Insta
         }
     }
     val filter = conditions.joinToString(" AND ").ifEmpty { "0" }
-    return query(SimpleSQLiteQuery("$ENTRIES $overlap AND $filter", args.toTypedArray())).map {
+    return query(SimpleSQLiteQuery("$ENTRIES $overlap AND NOT e.isFreeBusy AND $filter", args.toTypedArray())).map {
         orderedResults(it, now.atZone(window.zone))
     }
 }

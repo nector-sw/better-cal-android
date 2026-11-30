@@ -62,7 +62,8 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
             if (event.location.isNotBlank()) DetailField(R.string.location, event.location)
             val organizer = listOf(event.organizerName, event.organizerAddress).filter(String::isNotBlank).joinToString(" · ")
             if (organizer.isNotBlank()) DetailField(R.string.organizer, organizer)
-            DetailField(R.string.own_response, response(event.responseStatus))
+            if (event.isFreeBusy) Text(stringResource(R.string.fb_only))
+            else DetailField(R.string.own_response, response(event.responseStatus))
             val people = remember(event.attendees) { Json.decodeFromString<List<Attendee>>(event.attendees) }
             if (people.isNotEmpty()) {
                 Text(stringResource(R.string.attendees), style = MaterialTheme.typography.labelLarge)

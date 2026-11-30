@@ -76,6 +76,8 @@ class CalendarRepositoryTest {
             }
         }
         repo = CalendarRepository(db, auth, object : CalendarService {
+            override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant) =
+                addresses.map { PersonSchedule(it, listOf(BusyBlock(from, from.plusSeconds(900), "tentative"))) }
             override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean): List<Event> {
                 windows.add(calendar.id to window)
                 if (token == "cached") calendarChallenge?.let { throw GraphFailure(401, it) }
@@ -105,6 +107,22 @@ class CalendarRepositoryTest {
     }
 
     private suspend fun signIn(key: String) = repo.signIn(key) { Identity("identity", "test@lab.example", 1000L) }
+
+    @Test fun personSurvivesDiscoveryAndFreeBusyCombinesOnlyOwnDefaultWithRequestedSchedules() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.addPerson(key, Contact("desk@lab.example"))
+        repo.refresh(key)
+        assertTrue(repo.calendars(key).first().single { it.isPerson }.selected)
+        assertTrue(windows.count { it.first == "person:desk@lab.example" } >= 2)
+        val day = LocalDate.now(clock)
+        val result = repo.freeBusy(key, listOf("DESK@lab.example", "desk@lab.example", "test@lab.example"), day)
+        assertEquals(listOf("test@lab.example", "desk@lab.example"), result.map { it.address })
+        assertEquals(2, result.first().blocks!!.size)
+        assertEquals("tentative", result.last().blocks!!.single().status)
+        repo.select(key, "one", false)
+        assertNull(repo.freeBusy(key, emptyList(), day).single().blocks)
+    }
 
     @Test fun syncMergesSelectionAndIsolatesIdenticalRemoteIdsByAccount() = runBlocking {
         val one = add("One")
@@ -229,10 +247,10 @@ class CalendarRepositoryTest {
         assertTrue(repo.calendars(key).first().isEmpty())
     }
 
-    @Test fun exportedV2SchemaMatchesTheDatabaseRoomCreates() {
-        val file = File("schemas/${CalendarDatabase::class.java.name}/2.json")
-        val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
+    @Test fun exportedCurrentSchemaMatchesTheDatabaseRoomCreates() {
         val sqlite = db.openHelper.readableDatabase
+        val file = File("schemas/${CalendarDatabase::class.java.name}/${sqlite.version}.json")
+        val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
         assertEquals(sqlite.version, schema.getValue("version").jsonPrimitive.int)
         sqlite.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { cursor ->
             assertTrue(cursor.moveToFirst())

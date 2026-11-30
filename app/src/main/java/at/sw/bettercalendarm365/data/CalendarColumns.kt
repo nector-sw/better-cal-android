@@ -1,0 +1,79 @@
+package at.sw.bettercalendarm365.data
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "calendar_columns")
+data class CalendarColumn(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val position: Int)
+
+@Entity(tableName = "column_calendars", primaryKeys = ["columnId", "accountKey", "calendarId"],
+    foreignKeys = [
+        ForeignKey(entity = CalendarColumn::class, parentColumns = ["id"], childColumns = ["columnId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = CalendarRow::class, parentColumns = ["accountKey", "id"],
+            childColumns = ["accountKey", "calendarId"], onDelete = ForeignKey.CASCADE)
+    ], indices = [Index("accountKey", "calendarId")])
+data class ColumnMember(val columnId: Long, val accountKey: String, val calendarId: String)
+
+data class ColumnSelection(@Embedded val column: CalendarColumn,
+    @Relation(parentColumn = "id", entityColumn = "columnId") val members: List<ColumnMember>) {
+    val keys get() = members.map { it.accountKey to it.calendarId }.toSet()
+}
+
+fun columnKeys(columns: List<ColumnSelection>, active: Long?, selected: Set<Pair<String, String>>): Set<Pair<String, String>> {
+    if (columns.isEmpty()) return selected
+    val current = columns.find { it.column.id == active }
+    return (current?.keys ?: columns.flatMap { it.keys }.toSet()).intersect(selected)
+}
+
+@Dao
+abstract class ColumnDao {
+    @Transaction @Query("SELECT * FROM calendar_columns ORDER BY position, id")
+    abstract fun columns(): Flow<List<ColumnSelection>>
+    @Query("SELECT * FROM calendar_columns ORDER BY position, id")
+    protected abstract suspend fun ordered(): List<CalendarColumn>
+    @Insert protected abstract suspend fun insert(column: CalendarColumn): Long
+    @Update protected abstract suspend fun update(column: CalendarColumn)
+    @Insert protected abstract suspend fun insertMembers(rows: List<ColumnMember>)
+    @Query("DELETE FROM column_calendars WHERE columnId=:id") protected abstract suspend fun clearMembers(id: Long)
+    @Query("DELETE FROM calendar_columns WHERE id=:id") abstract suspend fun delete(id: Long)
+    @Query("SELECT * FROM calendars") protected abstract suspend fun calendars(): List<CalendarRow>
+
+    @Transaction
+    open suspend fun save(id: Long?, name: String, keys: Set<Pair<String, String>>, defaultName: String) {
+        require(name.isNotBlank())
+        val existing = ordered()
+        val calendars = calendars()
+        val available = calendars.map { it.accountKey to it.id }.toSet()
+        suspend fun assign(columnId: Long, members: Set<Pair<String, String>>) =
+            insertMembers(members.map { ColumnMember(columnId, it.first, it.second) })
+        val columnId = if (id == null) {
+            if (existing.isEmpty()) {
+                val selected = calendars.filter { it.selected }.map { it.accountKey to it.id }.toSet()
+                assign(insert(CalendarColumn(name = defaultName, position = 0)), selected)
+            }
+            insert(CalendarColumn(name = name.trim(), position = (existing.maxOfOrNull { it.position } ?: 0) + 1))
+        } else {
+            val column = existing.find { it.id == id }
+            if (column == null) {
+                // Editing the implicit first column materializes it.
+                if (id != 0L || existing.isNotEmpty()) return
+                insert(CalendarColumn(name = name.trim(), position = 0))
+            } else {
+                update(column.copy(name = name.trim()))
+                clearMembers(id)
+                id
+            }
+        }
+        assign(columnId, keys.intersect(available))
+    }
+
+    @Transaction
+    open suspend fun move(id: Long, delta: Int) {
+        val ordered = ordered()
+        val index = ordered.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val other = ordered.getOrNull(index + delta) ?: return
+        update(ordered[index].copy(position = other.position))
+        update(other.copy(position = ordered[index].position))
+    }
+}

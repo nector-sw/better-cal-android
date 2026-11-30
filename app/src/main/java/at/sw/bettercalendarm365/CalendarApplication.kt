@@ -11,7 +11,7 @@ import at.sw.bettercalendarm365.graph.GraphClient
 open class CalendarApplication : Application() {
     val auth by lazy { MsalAccounts(this) }
     open val repository: CalendarRepository by lazy {
-        val db = Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db").addMigrations(MIGRATION_1_2).build()
-        CalendarRepository(db, auth, GraphClient())
+        val db = Room.databaseBuilder(this, CalendarDatabase::class.java, "calendar.db").addMigrations(MIGRATION_1_2, at.sw.bettercalendarm365.data.MIGRATION_PEOPLE).build()
+        CalendarRepository(db, auth, GraphClient(statusLabel = { getString(at.sw.bettercalendarm365.data.availabilityLabel(it)) }))
     }
 }

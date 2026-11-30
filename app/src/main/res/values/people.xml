@@ -1,0 +1,31 @@
+<resources>
+    <string name="add_person">Add person</string>
+    <string name="address">Email address</string>
+    <string name="invalid_address">Enter a valid email address</string>
+    <string name="known_address">This address is already included</string>
+    <string name="person_menu">Options for %1$s</string>
+    <string name="columns">Columns</string>
+    <string name="add_column">+ Column</string>
+    <string name="column_name">Column name</string>
+    <string name="first_column">Column 1</string>
+    <string name="all_columns">All</string>
+    <string name="edit_column">Edit column</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="free_busy">Free/busy</string>
+    <string name="fb_busy">Busy</string>
+    <string name="fb_tentative">Tentative</string>
+    <string name="fb_away">Out of office</string>
+    <string name="fb_elsewhere">Working elsewhere</string>
+    <string name="fb_only">Only free/busy available</string>
+    <string name="fb_self">You</string>
+    <string name="fb_slot">Next common free slot</string>
+    <string name="fb_none">No common free slot</string>
+    <string name="fb_unknown">Availability unavailable</string>
+    <string name="fb_duration">Duration</string>
+    <string name="fb_minutes">%1$d min</string>
+    <string name="fb_day">Choose date</string>
+    <string name="fb_retry">Retry</string>
+    <string name="fb_remove">Remove %1$s</string>
+    <string name="save_column">Save column</string>
+</resources>

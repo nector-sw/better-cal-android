@@ -1,0 +1,31 @@
+<resources>
+    <string name="add_person">Person hinzufügen</string>
+    <string name="address">E-Mail-Adresse</string>
+    <string name="invalid_address">Gültige E-Mail-Adresse eingeben</string>
+    <string name="known_address">Diese Adresse ist bereits enthalten</string>
+    <string name="person_menu">Optionen für %1$s</string>
+    <string name="columns">Spalten</string>
+    <string name="add_column">+ Spalte</string>
+    <string name="column_name">Spaltenname</string>
+    <string name="first_column">Spalte 1</string>
+    <string name="all_columns">Alle</string>
+    <string name="edit_column">Spalte bearbeiten</string>
+    <string name="move_up">Nach oben</string>
+    <string name="move_down">Nach unten</string>
+    <string name="free_busy">Frei/Belegt</string>
+    <string name="fb_busy">Belegt</string>
+    <string name="fb_tentative">Mit Vorbehalt</string>
+    <string name="fb_away">Abwesend</string>
+    <string name="fb_elsewhere">An anderem Ort tätig</string>
+    <string name="fb_only">Nur Frei/Belegt verfügbar</string>
+    <string name="fb_self">Ich</string>
+    <string name="fb_slot">Nächster gemeinsamer freier Termin</string>
+    <string name="fb_none">Kein gemeinsamer freier Termin</string>
+    <string name="fb_unknown">Verfügbarkeit unbekannt</string>
+    <string name="fb_duration">Dauer</string>
+    <string name="fb_minutes">%1$d Min.</string>
+    <string name="fb_day">Datum auswählen</string>
+    <string name="fb_retry">Erneut versuchen</string>
+    <string name="fb_remove">%1$s entfernen</string>
+    <string name="save_column">Spalte speichern</string>
+</resources>

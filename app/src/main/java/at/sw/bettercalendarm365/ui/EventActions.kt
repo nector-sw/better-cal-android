@@ -108,7 +108,7 @@ internal fun replyLabel(reply: Reply) = when (reply) {
             ?: accounts.firstNotNullOfOrNull { account -> targets.firstOrNull { it.accountKey == account.key && it.isDefault } }
             ?: targets.firstOrNull() else null
     val contacts = key(calendar?.accountKey) {
-        calendar?.let { remember(it.accountKey) { repository.contacts(it.accountKey) }.collectAsStateWithLifecycle(emptyList()).value }.orEmpty()
+        calendar?.let { remember(it.accountKey) { repository.attendeeContacts(it.accountKey) }.collectAsStateWithLifecycle(emptyList()).value }.orEmpty()
     }
     val zone = ZoneId.systemDefault()
     val initial = rememberSaveable(original, start, zone) { original?.let { EventDraft.from(it, zone) } ?: EventDraft(start) }

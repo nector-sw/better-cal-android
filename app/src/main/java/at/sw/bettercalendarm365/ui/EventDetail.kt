@@ -6,7 +6,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -64,6 +63,7 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
             if (organizer.isNotBlank()) DetailField(R.string.organizer, organizer)
             if (event.isFreeBusy) Text(stringResource(R.string.fb_only))
             else {
+                EventMetadata(event)
                 DetailField(R.string.own_response, response(event.responseStatus))
                 actions()
             }
@@ -76,7 +76,7 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
             event.webLink?.let { ExternalLink(R.string.open_outlook, it) }
             if (event.bodyText.isNotBlank()) {
                 HorizontalDivider()
-                SelectionContainer { DetailField(R.string.description, event.bodyText) }
+                EventDescription(event.bodyText)
             }
         }
     }

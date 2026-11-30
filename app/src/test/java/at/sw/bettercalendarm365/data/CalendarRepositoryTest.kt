@@ -119,6 +119,40 @@ class CalendarRepositoryTest {
 
     private suspend fun signIn(key: String) = repo.signIn(key) { Identity("identity", "test@lab.example", 1000L) }
 
+    @Test fun manualSyncFetchesFullWindowForEverySelectedCalendarAgain() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.addPerson(key, Contact("desk@lab.example"))
+        windows.clear()
+        repo.fullSync()
+        val full = DateWindow.full(LocalDate.now(clock), clock.zone)
+        assertEquals(listOf("one", "person:desk@lab.example"), windows.map { it.first }.sorted())
+        assertTrue(windows.all { it.second == full })
+        assertEquals(CacheStats(4, 3, full.first.toString(), full.until.toString(), clock.millis()), repo.cacheStats.first())
+    }
+
+    @Test fun clearCachePreservesPeopleAndColumnMembershipAndRefreshes() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val saved = Contact("desk@lab.example", "Desk")
+        repo.addPerson(key, saved)
+        repo.columns.create("Team", "Default")
+        val columns = repo.columns.columns().first()
+        val calendars = repo.calendars(key).first()
+        failGraph = true
+        repo.fullSync(clearCache = true)
+        assertEquals(CacheStats(0, 3, null, null, null), repo.cacheStats.first())
+        assertEquals(emptyList<SyncState>(), repo.states.first())
+        assertEquals(calendars, repo.calendars(key).first())
+        assertEquals(columns, repo.columns.columns().first())
+        assertEquals(listOf(saved), repo.attendeeContacts(key).first())
+        assertEquals(key, repo.accounts.first().single().key)
+        failGraph = false
+        eventIds = listOf("new")
+        repo.fullSync(clearCache = true)
+        assertEquals(2, repo.cacheStats.first().events)
+    }
+
     @Test fun unavailablePersonHasNoStaleEventsOrPartialSyncErrorAndCanRecover() = runBlocking {
         val key = add("Lab")
         signIn(key)

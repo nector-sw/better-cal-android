@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EventDraftTest {
+    @Test fun autocompleteMergesSavedPeopleAndCachedAttendees() {
+        val saved = personCalendar("a", Contact("desk@lab.example", "Büro"))
+        val cached = listOf(Contact("DESK@lab.example", "Desk"), Contact("guest@lab.example", "Guest"))
+        val contacts = attendeeContacts(listOf(saved, saved.copy(id = "primary", isPerson = false)), cached)
+        assertEquals("Desk", attendeeContacts(listOf(saved.copy(name = saved.personAddress)), cached).first().name)
+        for ((query, expected) in listOf("buro lab" to listOf("desk@lab.example"), "guest" to listOf("guest@lab.example"),
+            "lab" to listOf("desk@lab.example", "guest@lab.example"), "absent" to emptyList())) {
+            assertEquals(query, expected, suggestions(contacts, query).map { it.address })
+        }
+    }
+
     private val zone = ZoneId.of("Europe/Vienna")
     private val account = Account("a", "Lab", "", "lab.example", upn = "owner@lab.example")
     private val time = LocalDateTime.parse("2026-05-12T10:30")

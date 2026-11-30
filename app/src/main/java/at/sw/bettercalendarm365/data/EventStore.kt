@@ -110,8 +110,16 @@ data class ReminderRow(
 
 data class EventContacts(val organizerName: String, val organizerAddress: String, val attendees: String)
 
+data class CacheStats(val events: Int, val calendars: Int, val windowStart: String?, val windowEnd: String?, val lastFullSyncAt: Long?)
+
 @Dao
 interface EventDao {
+    @Query("""SELECT (SELECT COUNT(*) FROM events) AS events, (SELECT COUNT(*) FROM calendars) AS calendars,
+        MIN(windowStart) AS windowStart, MAX(windowEnd) AS windowEnd, MAX(lastFullSyncAt) AS lastFullSyncAt FROM sync_state""")
+    fun cacheStats(): Flow<CacheStats>
+    @Query("DELETE FROM sync_state") suspend fun resetAllWindows()
+    @Query("DELETE FROM events") suspend fun clearAllEvents()
+
     @Query("SELECT calendarId FROM events WHERE accountId=:account GROUP BY calendarId HAVING MIN(isFreeBusy)=1")
     fun freeBusyCalendars(account: String): Flow<List<String>>
     @Query("SELECT organizerName, organizerAddress, attendees FROM events WHERE accountId=:account AND NOT isFreeBusy")

@@ -216,7 +216,7 @@ private data class Destination(
             contentState.SaveableStateProvider(view.name) {
                 when (view) {
                     CalendarView.Agenda -> if (scopedRows != null) key(day) { AgendaView(scopedRows, window, { detail = it },
-                        if (until < full.until) ({ limit += 30 }) else null, ::createDay) }
+                        if (until < full.until) ({ limit += 30 }) else null, ::createDay, now = now) }
                     CalendarView.Month -> MonthView(scopedRows.orEmpty(), anchor, now, ::createDay) { push(Destination(CalendarView.Day, it.toEpochDay())) }
                     else -> {
                         if (extra != null && selected.any { (account, calendar) ->

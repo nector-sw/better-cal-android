@@ -50,11 +50,11 @@ internal fun calendarTint(value: String?): Color? {
 }
 
 @Composable internal fun EventRow(row: Entry, zone: ZoneId, open: (Entry) -> Unit,
-    withDate: Boolean = false, multiAccount: Boolean = false, show: ((Entry) -> Unit)? = null) {
+    withDate: Boolean = false, multiAccount: Boolean = false, show: ((Entry) -> Unit)? = null, agendaTime: String? = null) {
     val event = row.event
     val from = event.start(zone)
     val to = event.end(zone)
-    val time = if (event.isAllDay) stringResource(R.string.all_day) else "${from.format(hourFormat)} – ${to.format(hourFormat)}"
+    val time = agendaTime ?: if (event.isAllDay) stringResource(R.string.all_day) else "${from.format(hourFormat)} – ${to.format(hourFormat)}"
     val meta = if (withDate) dateLabel(from.toLocalDate(), LocalConfiguration.current.locales[0]) + " · " + time else time
     Row(Modifier.fillMaxWidth().clickable { open(row) }.padding(horizontal = 16.dp, vertical = 9.dp)
         .height(IntrinsicSize.Min)) {
@@ -75,21 +75,10 @@ internal fun calendarTint(value: String?): Color? {
 }
 
 @Composable internal fun AgendaView(rows: List<Entry>, window: DateWindow, open: (Entry) -> Unit,
-    more: (() -> Unit)? = null, createDay: ((LocalDate) -> Unit)? = null) {
+    more: (() -> Unit)? = null, createDay: ((LocalDate) -> Unit)? = null,
+    now: ZonedDateTime = ZonedDateTime.now(window.zone)) {
     val locale = LocalConfiguration.current.locales[0]
-    val days = remember(rows, window) {
-        val result = sortedMapOf<LocalDate, MutableList<Entry>>()
-        for (row in rows.sortedWith(compareByDescending<Entry> { it.event.isAllDay }.thenBy { it.event.start(window.zone) })) {
-            var day = maxOf(row.event.start(window.zone).toLocalDate(), window.first)
-            val end = row.event.end(window.zone)
-            val last = maxOf(row.event.start(window.zone).toLocalDate(), end.minusNanos(1).toLocalDate())
-            while (day <= last && day < window.until) {
-                result.getOrPut(day) { mutableListOf() }.add(row)
-                day = day.plusDays(1)
-            }
-        }
-        result
-    }
+    val days = remember(rows, window) { agendaDays(rows, window) }
     val state = rememberLazyListState()
     val next by rememberUpdatedState(more)
     LaunchedEffect(state) {
@@ -101,7 +90,19 @@ internal fun calendarTint(value: String?): Color? {
     LazyColumn(Modifier.fillMaxSize(), state = state) {
         days.forEach { (day, dayRows) ->
             item { Section(dateLabel(day, locale, FormatStyle.FULL), Modifier.dayHold(day, createDay)) }
-            items(dayRows) { EventRow(it, window.zone, open) }
+            items(dayRows) { item ->
+                val event = item.entry.event
+                val running = item.isRunning(day, now, window.zone)
+                val label = buildList {
+                    if (running) add(stringResource(R.string.agenda_running))
+                    if (item.through != null && !running) add(if (event.isAllDay) stringResource(R.string.all_day)
+                        else event.start(window.zone).format(hourFormat))
+                    if (item.through == null && running) add(if (event.isAllDay) stringResource(R.string.all_day)
+                        else "${event.start(window.zone).format(hourFormat)} – ${event.end(window.zone).format(hourFormat)}")
+                    item.through?.let { add(stringResource(R.string.agenda_until, agendaDate(it, locale))) }
+                }.joinToString(" · ").ifEmpty { null }
+                EventRow(item.entry, window.zone, open, agendaTime = label)
+            }
         }
         if (days.isEmpty()) item { Section(stringResource(R.string.empty_agenda)) }
         if (more != null) item { TextButton(more) { Text(stringResource(R.string.more_days)) } }

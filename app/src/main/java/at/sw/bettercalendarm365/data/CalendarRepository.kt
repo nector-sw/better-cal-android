@@ -50,6 +50,8 @@ class CalendarRepository(
     val columns = db.columns()
     fun contacts(key: String) = db.events().contacts(key).map(::rankedContacts).flowOn(Dispatchers.Default)
 
+    fun attendeeContacts(key: String) = kotlinx.coroutines.flow.combine(calendars(key), contacts(key), ::attendeeContacts)
+
     suspend fun addPerson(key: String, contact: Contact, columnId: Long? = null) = perform(key) { account ->
         val row = personCalendar(key, contact)
         if (row.personAddress.equals(account.upn, true) || dao.snapshot(key).any { it.id == row.id }) return@perform
@@ -145,6 +147,19 @@ class CalendarRepository(
             val row = dao.snapshot(key).find { it.id == id && it.selected } ?: return@perform
             if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
         } else onCalendarsChanged()
+    }
+
+    val cacheStats = db.events().cacheStats()
+
+    suspend fun fullSync(clearCache: Boolean = false) {
+        operations.withLock {
+            db.withTransaction {
+                db.events().resetAllWindows()
+                if (clearCache) db.events().clearAllEvents()
+            }
+        }
+        if (clearCache) onCalendarsChanged()
+        sync()
     }
 
     suspend fun sync() {

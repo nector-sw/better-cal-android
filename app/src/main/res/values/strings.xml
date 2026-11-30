@@ -50,4 +50,34 @@
   <string name="widget_empty">No events</string>
     <string name="remove_cancelled">Remove from calendar</string>
     <string name="free_busy_unavailable">Free/busy unavailable</string>
+    <string name="agenda_running">ongoing</string>
+    <string name="agenda_until">until %1$s</string>
+    <string name="detail_more">Show more</string>
+    <string name="detail_less">Show less</string>
+    <string name="detail_busy">Busy</string>
+    <string name="detail_elsewhere">Working elsewhere</string>
+    <string name="repeat_days">Every %1$d days</string>
+    <string name="repeat_weeks">Every %1$d weeks</string>
+    <string name="repeat_months">Every %1$d months</string>
+    <string name="repeat_years">Every %1$d years</string>
+    <string name="sync_heading">Synchronization</string>
+    <string name="sync_interval">Automatic sync</string>
+    <string name="sync_off">Off</string>
+    <string name="sync_full_now">Run full sync now</string>
+    <string name="sync_clear">Clear cache</string>
+    <string name="sync_clear_question">Clear the events saved on this device and download selected calendars again?</string>
+    <string name="cache_heading">Local cache</string>
+    <string name="cache_counts">Events · %1$d  /  Calendars · %2$d</string>
+    <string name="cache_no_range">No saved range</string>
+    <string name="cache_range">Date range · %1$s</string>
+    <string name="cache_never">Never</string>
+    <string name="cache_last_full">Last full sync · %1$s</string>
+    <plurals name="detail_occurrences">
+        <item quantity="one">%1$d occurrence</item>
+        <item quantity="other">%1$d occurrences</item>
+    </plurals>
+    <plurals name="detail_minutes_before">
+        <item quantity="one">%1$d minute before</item>
+        <item quantity="other">%1$d minutes before</item>
+    </plurals>
 </resources>

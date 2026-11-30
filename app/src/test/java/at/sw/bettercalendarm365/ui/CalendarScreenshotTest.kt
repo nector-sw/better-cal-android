@@ -3,6 +3,7 @@ package at.sw.bettercalendarm365.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.isDialog
@@ -61,7 +62,16 @@ class CalendarScreenshotTest {
                 ConfirmOutgoing(deleteWrite(workshop.event.copy(isOrganizer = true))) {}
             }
             "rsvp" -> EventDetail(workshop, zone, actions = { ResponseSection(workshop.event, true) { _, _, _ -> } }) {}
-            "detail" -> EventDetail(workshop, zone) {}
+            "detail" -> EventDetail(workshop.copy(event = workshop.event.copy(
+                categories = """["Planung","Entwurf"]""", reminder = 15, type = "occurrence", showAs = "busy",
+                sensitivity = "private", attendees = "[]", webLink = null, joinUrl = null,
+                recurrence = """{"pattern":{"type":"weekly","interval":2,"daysOfWeek":["tuesday"]}}""",
+                bodyText = "Entwürfe gemeinsam durchgehen. Unterlagen auf https://team.example/plan\nMicrosoft Teams Need help? Join the meeting now"
+            )), zone) {}
+            "sync-settings" -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                SyncSettingsContent(30, CacheStats(247, 3, window.first.toString(), window.until.toString(), now.toInstant().toEpochMilli()),
+                    false, false, {}, {}, zone)
+            }
             "search", "empty" -> SearchResults(if (screen == "search") "Projekt" else "Exkursion", {}, false, {},
                 if (screen == "search") listOf(workshop, rows.last()) else emptyList(), now, window, true,
                 true, false, false, {}, {}, {}, extend = {})
@@ -71,7 +81,8 @@ class CalendarScreenshotTest {
                     ColumnBar(emptyList(), emptyList(), null, false, {}, {}, {})
                 }) {
                     when (view) {
-                        CalendarView.Agenda -> AgendaView(rows, window.copy(first = today), {})
+                        CalendarView.Agenda -> AgendaView(rows + row("Projektwoche", -1, 8, 3 * 1440),
+                            window.copy(first = today), {}, now = now)
                         CalendarView.Week -> TimeGrid(rows + row("Projektwoche", 3, 10, 5 * 1440), today.minusDays(1), 7, now, {})
                         else -> MonthView(rows, today, now) {}
                     }
@@ -96,6 +107,8 @@ class CalendarScreenshotTest {
     @Test fun teamsEventLight() = capture("teams-event", false)
     @Test fun newEventDark() = capture("new-event", true)
     @Test fun newEventLight() = capture("new-event", false)
+    @Test fun syncSettingsDark() = capture("sync-settings", true)
+    @Test fun syncSettingsLight() = capture("sync-settings", false)
     @Test fun agendaLight() = capture("agenda", false)
     @Test fun agendaDark() = capture("agenda", true)
     @Test fun weekLight() = capture("week", false)

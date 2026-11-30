@@ -22,6 +22,29 @@ class WorkerApplication : CalendarApplication() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = WorkerApplication::class)
 class CalendarWorkerTest {
+    @Test fun intervalChangesUpdateTheSameWorkAndOffCancelsItAcrossStartup() {
+        val app = RuntimeEnvironment.getApplication()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val manager = androidx.work.WorkManager.getInstance(app)
+        fun jobs() = manager.getWorkInfosForUniqueWork("calendar-sync").get().filterNot { it.state.isFinished }
+        CalendarWorker.schedule(app)
+        val initial = jobs().single()
+        assertEquals(30L, initial.periodicityInfo!!.repeatIntervalMillis / 60000)
+        for (minutes in listOf(15, 60, 30)) {
+            CalendarWorker.setInterval(app, minutes)
+            assertEquals(minutes, CalendarWorker.interval(app))
+            val updated = jobs().single()
+            assertEquals(initial.id, updated.id)
+            assertEquals(minutes.toLong(), updated.periodicityInfo!!.repeatIntervalMillis / 60000)
+        }
+        CalendarWorker.setInterval(app, 0)
+        CalendarWorker.schedule(app)
+        assertEquals(0, CalendarWorker.interval(app))
+        assertTrue(jobs().isEmpty())
+        CalendarWorker.setInterval(app, 15)
+        assertEquals(1, jobs().size)
+    }
+
     @Test fun silentSuccessAndInteractionRequiredBothFinishWork() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as WorkerApplication
         val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()

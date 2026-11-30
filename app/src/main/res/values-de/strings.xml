@@ -53,4 +53,34 @@
     <string name="grid_until">bis %1$s</string>
     <string name="grid_continued">Fortsetzung</string>
     <string name="grid_show_fewer">Weniger anzeigen</string>
+    <string name="agenda_running">läuft</string>
+    <string name="agenda_until">bis %1$s</string>
+    <string name="detail_more">Mehr anzeigen</string>
+    <string name="detail_less">Weniger anzeigen</string>
+    <string name="detail_busy">Gebucht</string>
+    <string name="detail_elsewhere">Woanders tätig</string>
+    <string name="repeat_days">Alle %1$d Tage</string>
+    <string name="repeat_weeks">Alle %1$d Wochen</string>
+    <string name="repeat_months">Alle %1$d Monate</string>
+    <string name="repeat_years">Alle %1$d Jahre</string>
+    <string name="sync_heading">Synchronisation</string>
+    <string name="sync_interval">Automatischer Abgleich</string>
+    <string name="sync_off">Aus</string>
+    <string name="sync_full_now">Jetzt vollständig synchronisieren</string>
+    <string name="sync_clear">Cache leeren</string>
+    <string name="sync_clear_question">Lokal gespeicherte Termine löschen und ausgewählte Kalender erneut herunterladen?</string>
+    <string name="cache_heading">Lokaler Cache</string>
+    <string name="cache_counts">Termine · %1$d  /  Kalender · %2$d</string>
+    <string name="cache_no_range">Kein gespeicherter Zeitraum</string>
+    <string name="cache_range">Zeitraum · %1$s</string>
+    <string name="cache_never">Noch nie</string>
+    <string name="cache_last_full">Letzter vollständiger Abgleich · %1$s</string>
+    <plurals name="detail_occurrences">
+        <item quantity="one">%1$d Termin</item>
+        <item quantity="other">%1$d Termine</item>
+    </plurals>
+    <plurals name="detail_minutes_before">
+        <item quantity="one">%1$d Minute vorher</item>
+        <item quantity="other">%1$d Minuten vorher</item>
+    </plurals>
 </resources>

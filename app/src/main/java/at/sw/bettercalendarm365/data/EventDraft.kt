@@ -89,6 +89,16 @@ internal fun containsMeetingLink(content: String): Boolean {
     return meetingLink.containsMatchIn(text)
 }
 
+internal fun attendeeContacts(calendars: List<CalendarRow>, cached: List<Contact>): List<Contact> {
+    val cachedByAddress = cached.associateBy { canonicalAddress(it.address) }
+    val saved = calendars.filter { it.isPerson }.map { person ->
+        val address = canonicalAddress(person.personAddress)
+        val name = person.name.takeUnless { it.isBlank() || it.equals(address, true) }
+        Contact(address, name ?: cachedByAddress[address]?.name.orEmpty())
+    }
+    return (saved + cached).distinctBy { canonicalAddress(it.address) }
+}
+
 fun suggestions(contacts: List<Contact>, query: String): List<Contact> {
     val tokens = EventSearch.normalize(query.trim()).split(Regex("\\s+"))
     return contacts.asSequence().filter { contact -> tokens.all { it in contact.searchText } }.take(10).toList()

@@ -50,4 +50,20 @@
   <string name="widget_empty">Keine Termine</string>
     <string name="remove_cancelled">Aus Kalender entfernen</string>
     <string name="free_busy_unavailable">Frei/Gebucht nicht verfügbar</string>
+  <string name="layout_top">Kalenderleiste oben (Standard)</string>
+  <string name="layout_dock">Spalten-Dock unten</string>
+  <string name="appearance">Darstellung</string>
+  <string name="continuous_month">Monat fortlaufend scrollen</string>
+  <string name="manage_columns">Spalten verwalten</string>
+  <string name="visible_columns">Sichtbare Spalten</string>
+  <string name="calendar_count">Kalender · %1$d</string>
+  <string name="week_number_year">Woche %1$d · %2$d</string>
+  <string name="sync_today">heute %1$s</string>
+  <string name="view_section">Ansicht</string>
+  <string name="own_calendars">Eigene</string>
+  <string name="shared_with_me">Geteilt mit mir</string>
+  <string name="people_section">Personen</string>
+  <string name="new_all_day">Neuer ganztägiger Termin</string>
+  <string name="open_day">Tag öffnen</string>
+  <string name="drawer_brand">BetterCalendar</string>
 </resources>

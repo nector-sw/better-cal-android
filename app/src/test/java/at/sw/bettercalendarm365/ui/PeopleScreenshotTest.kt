@@ -2,6 +2,8 @@ package at.sw.bettercalendarm365.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import at.sw.bettercalendarm365.R
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -44,7 +46,10 @@ class PeopleScreenshotTest {
                     if (row.isPerson) "Person · ${row.personAddress}" else "team@lab.example") }
                 CalendarPickerSheet(columns.first(), rows, emptySet(), {}, { _, _ -> }, true, {}, {}, {})
             }
-            "people" -> PeopleCalendars("Labor", calendars.take(2), {}, { _, _ -> }, {}, {})
+            "columns" -> ColumnsScreen(columns, calendars, emptyList(), { _, _, _, _ -> }, { _, _ -> }, {})
+            "reminders" -> Page("Erinnerungen") { ReminderSettings() }
+            "diagnostics" -> Diagnostics(emptyList())
+            "people" -> PeopleCalendars("Labor", calendars.filter { it.isPerson }.take(1), {}, { _, _ -> }, {}, {})
             "free-busy" -> {
                 val schedules = calendars.mapIndexed { i, c -> PersonSchedule(if (i == 0) "" else c.personAddress,
                     listOf(BusyBlock(at(8 + i), at(10 + i), "busy"), BusyBlock(at(14 + i), at(15 + i), "busy"))) }
@@ -52,8 +57,8 @@ class PeopleScreenshotTest {
             }
             else -> {
                 val view = if (screen == "column-day") CalendarView.Day else CalendarView.Week
-                CalendarFrame(view, day, now, true, "12.05.2026 08:15", false, false, {}, {}, {}, {}, {}, {}, {}, columnBar = {
-                    ColumnBar(columns, calendars, 1, view == CalendarView.Day, {}, {}, {})
+                CalendarFrame(view, day, now, false, {}, {}, {}, {}, columnBar = {
+                    ColumnBar(columns, calendars, columns.map { it.column.id }.toSet(), {}, {}, {}, {})
                 }) {
                     if (view == CalendarView.Day) ColumnDayGrid(columns, rows, day, now) {}
                     else {
@@ -65,7 +70,19 @@ class PeopleScreenshotTest {
     }
 
     private fun capture(screen: String, dark: Boolean) {
-        compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
+        compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) {
+            if (screen in listOf("people", "free-busy", "columns", "reminders", "diagnostics")) Column {
+                val title = when (screen) {
+                    "people" -> R.string.people_section
+                    "free-busy" -> R.string.free_busy
+                    "columns" -> R.string.columns
+                    "reminders" -> R.string.reminders
+                    else -> R.string.diagnostics
+                }
+                SubScreenBar(title) {}
+                CompositionLocalProvider(LocalPageInAppBar provides true) { Screen(screen) }
+            } else Screen(screen)
+        } } }
         if (screen == "calendar-sheet") {
             val search = compose.onNode(hasSetTextAction())
             search.assertIsFocused().performTextInput("ate")
@@ -77,6 +94,12 @@ class PeopleScreenshotTest {
         }
         (if (screen == "calendar-sheet") compose.onNode(isDialog()) else compose.onRoot()).captureRoboImage("$screen-de-${if (dark) "dark" else "light"}.png")
     }
+    @Test fun columnsLight() = capture("columns", false)
+    @Test fun columnsDark() = capture("columns", true)
+    @Test fun remindersLight() = capture("reminders", false)
+    @Test fun remindersDark() = capture("reminders", true)
+    @Test fun diagnosticsLight() = capture("diagnostics", false)
+    @Test fun diagnosticsDark() = capture("diagnostics", true)
     @Test fun sheetLight() = capture("calendar-sheet", false)
     @Test fun sheetDark() = capture("calendar-sheet", true)
     @Test fun peopleLight() = capture("people", false)

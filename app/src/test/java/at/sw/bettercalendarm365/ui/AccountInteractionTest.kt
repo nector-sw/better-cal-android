@@ -3,6 +3,7 @@ package at.sw.bettercalendarm365.ui
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
 import at.sw.bettercalendarm365.CalendarApplication
@@ -81,7 +82,7 @@ class AccountInteractionTest {
             val repo = CalendarRepository(db, app.auth, GraphClient())
             compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
             compose.onNodeWithContentDescription("Menu").performClick()
-            compose.onNodeWithText("Accounts").performClick()
+            compose.onNodeWithText("Accounts").performScrollTo().performClick()
             compose.onNodeWithText("Add account").performClick()
             val fields = compose.onAllNodes(hasSetTextAction())
             fields[0].performTextInput("Lab")
@@ -111,7 +112,7 @@ class AccountInteractionTest {
             val actions = AccountActions()
             compose.setContent { CalendarApp(repo, actions) { error("Unexpected sign-in") } }
             compose.onNodeWithContentDescription("Menu").performClick()
-            compose.onNodeWithText("Accounts").performClick()
+            compose.onNodeWithText("Accounts").performScrollTo().performClick()
             compose.waitUntilExactlyOneExists(hasText("Calendars"), 5000)
             compose.onNodeWithText("Calendars").performClick()
             compose.waitUntilExactlyOneExists(hasText("Team"), 5000)
@@ -129,13 +130,16 @@ class AccountInteractionTest {
                 withTimeout(5000) { locked.await() }
                 compose.onNodeWithText("Team").performClick()
                 compose.onNodeWithText("Team").assertIsOff()
-                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithContentDescription("Back").performClick()
                 compose.onNodeWithText("Team").assertDoesNotExist()
             } finally {
                 release.complete(Unit)
                 transaction.join()
             }
-            withTimeout(5000) { repo.calendars(account.key).first { it.single().selected } }
+            withTimeout(5000) {
+                repo.calendars(account.key).first { it.single().selected }
+                actions.viewModelScope.coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+            }
             Unit
         } finally {
             db.close()

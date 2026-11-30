@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,29 +32,52 @@ import at.sw.bettercalendarm365.data.*
     Spacer(Modifier.size(9.dp).background(tint(row.color), CircleShape))
 }
 
-@Composable internal fun ColumnBar(columns: List<ColumnSelection>, calendars: List<CalendarRow>, active: Long?,
-    day: Boolean, choose: (Long?) -> Unit, edit: (Long?) -> Unit, add: () -> Unit) {
-    val all = columns.none { it.column.id == active }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val label = stringResource(if (columns.isEmpty()) R.string.calendars else R.string.all_columns)
-        FilterChip(all || day, { if (day || all) edit(null) else choose(null) }, { Text("$label ▾") })
-        columns.forEach { column ->
-            val id = column.column.id
-            val selected = !day && id == active
-            FilterChip(selected, { if (day || selected) edit(id) else choose(id) }, label = {
-                val members = remember(column, calendars) { val keys = column.keys
-                    calendars.filter { it.selected && it.accountKey to it.id in keys }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    members.take(3).forEach { CalendarDot(it) }
-                    if (members.size > 3) Text("+${members.size - 3}", style = MaterialTheme.typography.labelSmall)
-                    Text(column.column.name, Modifier.padding(start = 2.dp))
-                    Text("▾")
-                }
-            })
+@Composable internal fun ColumnBar(columns: List<ColumnSelection>, calendars: List<CalendarRow>, visible: Set<Long>,
+    toggle: (Long) -> Unit, pick: () -> Unit, manage: () -> Unit, add: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val selected = calendars.filter { it.selected }
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        CompactChip(pick, tonal = true) {
+            Spacer(Modifier.size(8.dp).background(tint(selected.firstOrNull()?.color), CircleShape))
+            Text(stringResource(R.string.calendar_count, selected.size) + " ▾")
         }
-        AssistChip(add, { Text(stringResource(R.string.add_column)) })
+        Box(Modifier.weight(1f)) {
+            val names = columns.filter { it.column.id in visible }.joinToString(" + ") { it.column.name }
+            val label = stringResource(R.string.visible_columns)
+            CompactChip({ menu = true }, modifier = Modifier.semantics { contentDescription = label }) {
+                ChromeIcon(R.string.columns, Modifier.size(14.dp))
+                Text(names.ifEmpty { stringResource(R.string.columns) }, Modifier.weight(1f, fill = false),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("▾")
+            }
+            DropdownMenu(menu, { menu = false }) {
+                columns.forEach { col ->
+                    val id = col.column.id
+                    Row(Modifier.fillMaxWidth().toggleable(id in visible, role = Role.Checkbox,
+                        onValueChange = { toggle(id) }).padding(horizontal = 12.dp).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Checkbox(id in visible, null)
+                        Text(col.column.name)
+                    }
+                }
+                HorizontalDivider()
+                DropdownMenuItem({ Text(stringResource(R.string.manage_columns)) }, { menu = false; manage() })
+            }
+        }
+        CompactChip(add) { Text(stringResource(R.string.add_column)) }
+    }
+}
+
+@Composable private fun CompactChip(click: () -> Unit, tonal: Boolean = false, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = click, modifier = modifier, shape = MaterialTheme.shapes.small,
+        color = if (tonal) colors.secondaryContainer else colors.surface,
+        border = if (tonal) null else BorderStroke(1.dp, colors.outlineVariant)) {
+        Row(Modifier.heightIn(min = 30.dp).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProvideTextStyle(MaterialTheme.typography.labelMedium) { content() }
+        }
     }
 }
 

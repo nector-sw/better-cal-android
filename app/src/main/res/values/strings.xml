@@ -50,4 +50,20 @@
   <string name="widget_empty">No events</string>
     <string name="remove_cancelled">Remove from calendar</string>
     <string name="free_busy_unavailable">Free/busy unavailable</string>
+  <string name="layout_top">Calendar bar at the top (default)</string>
+  <string name="layout_dock">Column dock at the bottom</string>
+  <string name="appearance">Appearance</string>
+  <string name="continuous_month">Scroll months continuously</string>
+  <string name="manage_columns">Manage columns</string>
+  <string name="visible_columns">Visible columns</string>
+  <string name="calendar_count">Calendars · %1$d</string>
+  <string name="week_number_year">Week %1$d · %2$d</string>
+  <string name="sync_today">today %1$s</string>
+  <string name="view_section">View</string>
+  <string name="own_calendars">Own</string>
+  <string name="shared_with_me">Shared with me</string>
+  <string name="people_section">People</string>
+  <string name="new_all_day">New all-day event</string>
+  <string name="open_day">Open day</string>
+  <string name="drawer_brand">BetterCalendar</string>
 </resources>

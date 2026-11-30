@@ -31,7 +31,7 @@ class LinkedNavigationTest {
                 db.events().put(listOf(event))
             }
             compose.onNodeWithContentDescription("Menu").performClick()
-            compose.onNodeWithText("Accounts").performClick()
+            compose.onNodeWithText("Accounts").performScrollTo().performClick()
             compose.onNodeWithText("Add account").performClick()
             compose.onAllNodes(hasSetTextAction())[0].performTextInput("Unfinished")
             compose.runOnIdle {

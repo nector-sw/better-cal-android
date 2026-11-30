@@ -6,6 +6,7 @@ import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 import at.sw.bettercalendarm365.ui.eventAddress
 import java.time.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -54,6 +55,84 @@ class ReminderAndroidTest {
         }
     }
 
+    @Test fun allDayTextUsesTheLocalDayInBothLanguages() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val day = LocalDate.of(2026, 5, 12)
+        val row = Entry(event.copy(isAllDay = true, allDayStartDate = day.toString(),
+            allDayEndDate = day.plusDays(1).toString(), reminder = 1080), "Team", null, "")
+        val reminder = row.event.reminder(zone)!!
+        for ((locale, tomorrow) in listOf(java.util.Locale.US to "All day · tomorrow", java.util.Locale.GERMANY to "Ganztägig · morgen")) {
+            val context = app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration).apply { setLocale(locale) })
+            fun text(now: Long) = reminderNotification(context, row, reminder, now, zone).extras.getString(Notification.EXTRA_TEXT)
+            assertEquals("$tomorrow · Raum West · Team", text(reminder.due))
+            val date = at.sw.bettercalendarm365.ui.dateLabel(day, locale)
+            assertEquals("${context.getString(R.string.all_day)} · $date · Raum West · Team", text(reminder.due - 1440 * MINUTE))
+        }
+    }
+
+    @Test fun cachedNotificationAndDeepLinkSurviveSignInNeededUntilAccountRemoval() = runBlocking {
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        shadowOf(manager).setNotificationsEnabled(true)
+        val account = Account("acct", "Lab", "", "lab.example", state = AccountState.SIGNED_IN, msalId = "binding")
+        app.db.dao().insert(account)
+        app.db.dao().insertCalendars(listOf(CalendarRow("acct", "cal", "Team", null, true, true, true)))
+        val now = System.currentTimeMillis()
+        val due = event.copy(startUtcMillis = now + 14 * MINUTE, endUtcMillis = now + 74 * MINUTE)
+        app.db.events().put(listOf(due))
+        reconcileReminders(app)
+        val tag = manager.activeNotifications.single().tag
+        app.db.dao().update(account.copy(state = AccountState.SIGN_IN_NEEDED))
+        reconcileReminders(app)
+        assertEquals(tag, manager.activeNotifications.single().tag)
+        fun detail() = app.db.events().detail(due.accountId, due.calendarId, due.eventId)
+        assertEquals(due, detail().first()?.event)
+        app.db.dao().delete(account)
+        reconcileReminders(app)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertNull(detail().first())
+    }
+
+    @Test fun existingSnoozeSurvivesKeyUpgradeAndFirstSyncWithMeetingUid() = runBlocking {
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        shadowOf(manager).setNotificationsEnabled(true)
+        app.db.dao().insert(Account("acct", "Lab", "", "lab.example"))
+        app.db.dao().insertCalendars(listOf(CalendarRow("acct", "cal", "Team", null, true, true, true)))
+        val now = System.currentTimeMillis()
+        val due = event.copy(startUtcMillis = now + 14 * MINUTE, endUtcMillis = now + 74 * MINUTE)
+        val legacyKey = "${due.occurrenceKey()}:${due.reminder}"
+        app.getSharedPreferences("reminder_fired", 0).edit().putLong(legacyKey, due.endUtcMillis + GRACE).commit()
+        val snoozes = app.getSharedPreferences("reminder_snoozes", 0)
+        snoozes.edit().putLong(legacyKey, now + 5 * MINUTE).commit()
+        for (row in listOf(due, due.copy(iCalUId = "meeting"))) {
+            app.db.events().put(listOf(row))
+            reconcileReminders(app)
+            assertTrue(manager.activeNotifications.isEmpty())
+            assertEquals(mapOf(row.reminder(ZoneOffset.UTC)!!.key to now + 5 * MINUTE), snoozes.all)
+        }
+    }
+
+    @Test fun calendarCopiesProduceOneNotificationAndOpenThePreferredCalendar() = runBlocking {
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        shadowOf(manager).setNotificationsEnabled(true)
+        app.db.dao().insert(Account("acct", "Lab", "", "lab.example", state = AccountState.SIGNED_IN, msalId = "binding"))
+        val own = CalendarRow("acct", "cal", "Own", null, true, true, true)
+        app.db.dao().insertCalendars(listOf(own.copy(id = "a-delegate", name = "Delegate", isDefault = false,
+            hasExternalOwner = true), own))
+        val now = System.currentTimeMillis()
+        val due = event.copy(startUtcMillis = now + 14 * MINUTE, endUtcMillis = now + 74 * MINUTE)
+        val rows = listOf(due.copy(iCalUId = "meeting", subject = "Own title"),
+            due.copy(calendarId = "a-delegate", iCalUId = "meeting", subject = "Delegate title", eventId = "copy"),
+            due.copy(eventId = "legacy"), due.copy(calendarId = "a-delegate", eventId = "legacy-copy"),
+            due.copy(eventId = "other", subject = "Own title", iCalUId = "different-meeting"),
+            due.copy(eventId = "partial", subject = "Partial sync"),
+            due.copy(calendarId = "a-delegate", eventId = "partial-copy", subject = "Partial sync", iCalUId = "known"))
+        app.db.events().put(rows)
+        reconcileReminders(app)
+        val targets = manager.activeNotifications.map { shadowOf(it.notification.contentIntent).savedIntent.eventAddress() }
+        assertEquals(listOf("event/id", "legacy", "other", "partial").map { listOf("acct", "cal", it) }.toSet(), targets.toSet())
+        assertEquals(4, targets.size)
+    }
+
     @Test fun pointEventCanFireLateAndHasTimeToBeRead() = runBlocking {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         shadowOf(manager).setNotificationsEnabled(true)
@@ -100,7 +179,7 @@ class ReminderAndroidTest {
         db.dao().insert(account)
         db.dao().insertCalendars(listOf(CalendarRow("acct", "cal", "Team", null, true, true, true)))
         val now = System.currentTimeMillis()
-        val due = event.copy(startUtcMillis = now + 14 * MINUTE, endUtcMillis = now + 74 * MINUTE)
+        val due = event.copy(startUtcMillis = now + 3 * MINUTE, endUtcMillis = now + 74 * MINUTE, reminder = 4)
         val future = event.copy(eventId = "future", startUtcMillis = now + 30 * MINUTE, endUtcMillis = now + 90 * MINUTE)
         db.events().put(listOf(due, future))
         val key = due.reminder(ZoneOffset.UTC)!!.key
@@ -110,14 +189,13 @@ class ReminderAndroidTest {
         assertTrue(fireAlarms().single().isAllowWhileIdle)
         assertEquals(ShadowAlarmManager.WINDOW_HEURISTIC, fireAlarms().single().windowLengthMs)
         assertEquals(key, manager.activeNotifications.single().tag)
-        db.events().put(listOf(due.copy(location = "Room B", joinUrl = "https://meet.example/new",
-            startUtcMillis = due.startUtcMillis + MINUTE)))
+        db.events().put(listOf(due.copy(location = "Room B", joinUrl = "https://meet.example/new")))
         reconcileReminders(app)
         val updated = manager.activeNotifications.single().notification
         assertTrue(updated.extras.getString(Notification.EXTRA_TEXT)!!.contains("Room B"))
         assertEquals("https://meet.example/new", shadowOf(updated.actions.first().actionIntent).savedIntent.dataString)
         assertTrue(updated.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-        db.events().put(listOf(due.copy(endUtcMillis = now + 4 * MINUTE, startUtcMillis = now)))
+        db.events().put(listOf(due.copy(endUtcMillis = now + 4 * MINUTE)))
         reconcileReminders(app, SNOOZE, key)
         assertFalse(manager.activeNotifications.single().notification.actions.any { it.title == app.getString(R.string.snooze) })
         db.events().put(listOf(due))
@@ -136,7 +214,7 @@ class ReminderAndroidTest {
         db.dao().select("acct", "cal", true)
         db.dao().update(account.copy(state = AccountState.SIGN_IN_NEEDED))
         reconcileReminders(app)
-        assertTrue(fireAlarms().isEmpty())
+        assertEquals(1, fireAlarms().size)
         db.dao().update(account.copy(state = AccountState.ERROR, lastError = "io_error"))
         reconcileReminders(app)
         assertEquals(1, fireAlarms().size)

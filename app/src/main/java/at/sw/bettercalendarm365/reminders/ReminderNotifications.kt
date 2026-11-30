@@ -8,6 +8,8 @@ import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.Entry
 import at.sw.bettercalendarm365.ui.eventIntent
 import at.sw.bettercalendarm365.ui.hourFormat
+import at.sw.bettercalendarm365.ui.dateLabel
+import java.time.Instant
 import java.time.ZoneId
 
 internal const val CHANNEL = "event_reminders"
@@ -33,7 +35,8 @@ internal fun Context.ensureReminderChannel() {
 internal fun Reminder.canSnooze(now: Long) = now + 5 * MINUTE < end
 
 internal fun Notification.displayChanged(previous: Notification): Boolean =
-    extras.getString(Notification.EXTRA_TITLE) != previous.extras.getString(Notification.EXTRA_TITLE) ||
+    extras.getString("reminderKey") != previous.extras.getString("reminderKey") || contentIntent != previous.contentIntent ||
+        extras.getString(Notification.EXTRA_TITLE) != previous.extras.getString(Notification.EXTRA_TITLE) ||
         extras.getString(Notification.EXTRA_TEXT) != previous.extras.getString(Notification.EXTRA_TEXT) ||
         actions.map { it.title to it.actionIntent } != previous.actions.map { it.title to it.actionIntent } ||
         extras.getLong("eventEnd") != previous.extras.getLong("eventEnd")
@@ -41,14 +44,23 @@ internal fun Notification.displayChanged(previous: Notification): Boolean =
 internal fun reminderNotification(context: Context, row: Entry, reminder: Reminder, now: Long, zone: ZoneId): Notification {
     val event = row.event
     val start = event.start(zone)
-    val minutes = (start.toInstant().toEpochMilli() - now + MINUTE - 1) / MINUTE
-    val range = if (event.isAllDay) context.getString(R.string.all_day)
-        else "${start.format(hourFormat)}–${event.end(zone).format(hourFormat)}"
-    val timing = if (minutes > 0) context.getString(R.string.reminder_in, minutes) + " · " + range else range
+    val timing = if (event.isAllDay) {
+        val tomorrow = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1)
+        val day = start.toLocalDate()
+        if (day == tomorrow) context.getString(R.string.reminder_all_day_tomorrow)
+        else context.getString(R.string.all_day) + " · " + dateLabel(day, context.resources.configuration.locales[0])
+    } else {
+        val minutes = (start.toInstant().toEpochMilli() - now + MINUTE - 1) / MINUTE
+        val range = "${start.format(hourFormat)}–${event.end(zone).format(hourFormat)}"
+        if (minutes > 0) context.getString(R.string.reminder_in, minutes) + " · " + range else range
+    }
     val text = listOf(timing, event.location, row.calendarName).filter(String::isNotBlank).joinToString(" · ")
     val open = eventIntent(context, event).setData(Uri.fromParts("event", reminder.occurrence, null))
     val builder = Notification.Builder(context, CHANNEL)
-        .setOnlyAlertOnce(true).addExtras(android.os.Bundle().apply { putLong("eventEnd", reminder.end) })
+        .setOnlyAlertOnce(true).addExtras(android.os.Bundle().apply {
+            putLong("eventEnd", reminder.end)
+            putString("reminderKey", reminder.key)
+        })
         .setSmallIcon(R.drawable.ic_reminder).setContentTitle(event.subject.ifBlank { context.getString(R.string.untitled) })
         .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
         .setContentIntent(PendingIntent.getActivity(context, reminder.occurrence.hashCode(), open, FLAGS))

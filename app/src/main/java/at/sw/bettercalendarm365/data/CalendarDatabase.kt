@@ -66,7 +66,8 @@ interface CalendarDao {
     suspend fun hasOtherBinding(key: String, id: String): Boolean
 }
 
-@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class, CalendarColumn::class, ColumnMember::class], version = 5, exportSchema = true)
+@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class, CalendarColumn::class, ColumnMember::class],
+    version = 7, autoMigrations = [AutoMigration(from = 5, to = 7)], exportSchema = true)
 abstract class CalendarDatabase : RoomDatabase() {
     abstract fun columns(): ColumnDao
     abstract fun events(): EventDao

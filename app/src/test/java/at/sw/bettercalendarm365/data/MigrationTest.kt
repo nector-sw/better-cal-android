@@ -67,6 +67,23 @@ class MigrationTest {
         }
     }
 
+    @Test fun cachedReminderWithoutUidSurvivesUpgrade() {
+        val name = "reminder-uid-upgrade"
+        helper.createDatabase(name, 5).use { db ->
+            db.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGN_IN_NEEDED')")
+            db.execSQL("INSERT INTO calendars(accountKey,id,name,canEdit,isDefault,selected) VALUES ('a','c','Team',1,1,1)")
+            db.execSQL("""INSERT INTO events VALUES ('a','c','e',1,2,'Plan',NULL,NULL,0,NULL,NULL,'','','','[]','','','',0,0,NULL,NULL,'[]','',NULL,NULL,'','',1,15,NULL,0,0)""")
+        }
+        helper.runMigrationsAndValidate(name, 7, true).use { db ->
+            db.query("SELECT subject, reminder, iCalUId FROM events").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Plan", it.getString(0))
+                assertEquals(15, it.getInt(1))
+                assertTrue(it.isNull(2))
+            }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {

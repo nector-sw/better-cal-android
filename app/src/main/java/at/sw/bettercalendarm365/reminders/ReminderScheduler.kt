@@ -64,17 +64,38 @@ internal suspend fun reconcileReminders(context: Context, action: String? = null
         val current = entries.keys.associateBy { it.key }
         val fired = app.getSharedPreferences("reminder_fired", Context.MODE_PRIVATE)
         val snoozed = app.getSharedPreferences("reminder_snoozes", Context.MODE_PRIVATE)
-        val history = fired.times().mapValues { (id, expiry) ->
-            current[id]?.let { maxOf(expiry, it.end + GRACE) } ?: expiry
-        }.filterValues { it >= millis }.toMutableMap()
-        val snoozes = snoozed.times().filter { (id, time) ->
-            id in current && time >= millis - GRACE && time < current.getValue(id).end
-        }.toMutableMap()
+        val history = fired.times().toMutableMap()
+        val snoozes = snoozed.times().toMutableMap()
+        val aliases = mutableMapOf<String, String>()
+        for (reminder in current.values) {
+            val oldTag = "${reminder.occurrence}:${reminder.offset}"
+            // Pre-upgrade history stored only end + grace. Carry it over for an already-due
+            // cached event with the same end. A newly synced UID can also replace a row key.
+            for (oldKey in listOf(oldTag, "$oldTag:${reminder.due}")) {
+                if (oldKey == reminder.key) continue
+                val expiry = history.remove(oldKey) ?: continue
+                val snooze = snoozes.remove(oldKey)
+                if (oldKey == oldTag && (expiry != reminder.end + GRACE || reminder.due > millis)) continue
+                aliases[oldKey] = reminder.key
+                history[reminder.key] = expiry
+                if (snooze != null) snoozes[reminder.key] = snooze
+            }
+            history[reminder.key]?.let { history[reminder.key] = maxOf(it, reminder.end + GRACE) }
+        }
+        history.entries.removeAll { it.value < millis }
+        snoozes.entries.removeAll { (id, time) ->
+            id !in current || time < millis - GRACE || time >= current.getValue(id).end
+        }
         val manager = app.getSystemService(NotificationManager::class.java)!!
         val posted = manager.activeNotifications.filter { it.notification.channelId == CHANNEL }
-        val canSnooze = action == SNOOZE && key != null && posted.any { it.tag == key } &&
-            current[key]?.canSnooze(millis) == true
-        if (canSnooze) snoozes[requireNotNull(key)] = millis + 5 * MINUTE
+        val postedKeys = posted.associate { active ->
+            val id = active.notification.extras.getString("reminderKey") ?: active.tag
+            active.tag to (aliases[id] ?: id)
+        }
+        val actionKey = postedKeys[key] ?: key
+        val canSnooze = action == SNOOZE && actionKey in postedKeys.values &&
+            current[actionKey]?.canSnooze(millis) == true
+        if (canSnooze) snoozes[requireNotNull(actionKey)] = millis + 5 * MINUTE
 
         // One stable PendingIntent replaces the entire future plan in one AlarmManager call.
         // A receiver (including a stale delivery) always reads the latest Room snapshot.
@@ -85,8 +106,8 @@ internal suspend fun reconcileReminders(context: Context, action: String? = null
 
         snoozed.replaceTimes(snoozes)
         for (active in posted) {
-            val reminder = current[active.tag]
-            if (reminder == null || (active.tag == key && (action == DISMISS || canSnooze))) {
+            val reminder = current[postedKeys[active.tag]]
+            if (reminder == null || (reminder.key == actionKey && (action == DISMISS || canSnooze))) {
                 manager.cancel(active.tag, active.id)
             } else {
                 val updated = reminderNotification(app, entries.getValue(reminder), reminder, millis, now.zone)

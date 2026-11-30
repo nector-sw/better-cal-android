@@ -33,7 +33,7 @@ class WidgetProviderTest {
         val dao = app.db.dao()
         val now = System.currentTimeMillis()
         runBlocking {
-            dao.insert(Account("a", "Lab", "", "lab.example", msalId = "binding", state = AccountState.SIGNED_IN))
+            dao.insert(Account("a", "Lab", "", "lab.example", msalId = "binding", state = AccountState.SIGN_IN_NEEDED))
             dao.insertCalendars(listOf(CalendarRow("a", "c", "Team", null, true, true, true),
                 CalendarRow("a", "person", "Desk", null, false, false, true, isPerson = true)))
             val event = Event("a", "c", "work", now, now + 60_000, subject = "Selected event")

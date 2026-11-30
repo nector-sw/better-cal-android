@@ -31,6 +31,7 @@
   <string name="reminders">Erinnerungen</string>
   <string name="show_reminders">Erinnerungen anzeigen</string>
   <string name="reminder_in">in %1$d Min</string>
+  <string name="reminder_all_day_tomorrow">Ganztägig · morgen</string>
   <string name="join_teams">Teams beitreten</string>
   <string name="snooze">Schlummern (5 Min)</string>
   <string name="dismiss_reminder">Verwerfen</string>

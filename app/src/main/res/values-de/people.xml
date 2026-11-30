@@ -28,4 +28,14 @@
     <string name="fb_retry">Erneut versuchen</string>
     <string name="fb_remove">%1$s entfernen</string>
     <string name="save_column">Spalte speichern</string>
+    <string name="calendar_query">Kalender suchen</string>
+    <string name="calendar_no_matches">Keine Kalender gefunden</string>
+    <string name="shared_calendar">Freigegeben</string>
+    <string name="person_calendar">Person</string>
+    <string name="availability_only">Nur Frei/Belegt</string>
+    <string name="rename_column">Spalte umbenennen</string>
+    <string name="delete_column">Spalte löschen</string>
+    <string name="numbered_column">Spalte %1$d</string>
+    <string name="choose_account">Konto auswählen</string>
+    <string name="close_picker">Schließen</string>
 </resources>

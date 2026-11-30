@@ -15,14 +15,6 @@ import androidx.compose.ui.unit.dp
 import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 
-@Composable internal fun ColumnSwitcher(columns: List<ColumnSelection>, active: Long?, choose: (Long?) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(columns.none { it.column.id == active }, { choose(null) }, { Text(stringResource(R.string.all_columns)) })
-        columns.forEach { (c, _) -> FilterChip(c.id == active, { choose(c.id) }, { Text(c.name) }) }
-    }
-}
-
 @Composable internal fun ColumnsScreen(columns: List<ColumnSelection>, calendars: List<CalendarRow>, accounts: List<Account>,
     save: (Long?, String, Set<Pair<String, String>>, String) -> Unit, move: (Long, Int) -> Unit, delete: (Long) -> Unit) {
     val defaultName = stringResource(R.string.first_column)

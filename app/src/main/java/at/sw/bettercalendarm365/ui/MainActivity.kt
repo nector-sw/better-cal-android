@@ -24,6 +24,8 @@ import at.sw.bettercalendarm365.core.formatExpiry
 import at.sw.bettercalendarm365.data.Account
 import at.sw.bettercalendarm365.data.AccountState
 import at.sw.bettercalendarm365.reminders.reconcileReminders
+import at.sw.bettercalendarm365.data.CalendarRow
+import at.sw.bettercalendarm365.data.Contact
 import at.sw.bettercalendarm365.data.CalendarRepository
 import at.sw.bettercalendarm365.data.personAddress
 import at.sw.bettercalendarm365.data.canonicalAddress
@@ -118,7 +120,7 @@ internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions
             CalendarHome(repository, accounts, actions.busy,
                 refresh = { actions.run { repository.sync() } },
                 accountsPage = { screen = Screen.ACCOUNTS }, diagnostics = { screen = Screen.DIAGNOSTICS },
-                visible = screen == Screen.HOME, columnsPage = { screen = Screen.COLUMNS }, freeBusy = {
+                visible = screen == Screen.HOME, actionScope = actions.viewModelScope, columnsPage = { screen = Screen.COLUMNS }, freeBusy = {
                     key = accounts.firstOrNull { it.msalId != null }?.key.orEmpty()
                     person = null; fromPerson = false; screen = Screen.FREE_BUSY
                 })
@@ -173,13 +175,17 @@ private fun Calendars(repository: CalendarRepository, actions: AccountActions, a
         actions.selectCalendar(repository, key, row.id, selected)
     }, { freeBusy(it.personAddress) }, { actions.run { repository.removePerson(key, it.id) } }, unavailable)
     if (adding) {
-        val contacts by remember(key) { repository.contacts(key) }.collectAsStateWithLifecycle(emptyList())
-        AddPersonDialog(contacts, rows.filter { it.isPerson }.map { it.personAddress }.toSet() + canonicalAddress(account.upn.orEmpty()),
-            { adding = false }) { contact ->
+        AccountPersonDialog(repository, account, rows, { adding = false }) { contact ->
             adding = false
             actions.run { repository.addPerson(key, contact) }
         }
     }
+}
+
+@Composable internal fun AccountPersonDialog(repository: CalendarRepository, account: Account, rows: List<CalendarRow>,
+    dismiss: () -> Unit, add: (Contact) -> Unit) {
+    val contacts by remember(repository, account.key) { repository.contacts(account.key) }.collectAsStateWithLifecycle(emptyList())
+    AddPersonDialog(contacts, rows.filter { it.isPerson }.map { it.personAddress }.toSet() + canonicalAddress(account.upn.orEmpty()), dismiss, add)
 }
 
 @Composable

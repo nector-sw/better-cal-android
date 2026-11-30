@@ -67,7 +67,9 @@ class CalendarScreenshotTest {
                 true, false, false, {}, {}, {}, extend = {})
             else -> {
                 val view = when (screen) { "agenda" -> CalendarView.Agenda; "week" -> CalendarView.Week; else -> CalendarView.Month }
-                CalendarFrame(view, today, now, true, "12.05.2026 10:10", false, false, {}, {}, {}, {}, {}, {}, {}) {
+                CalendarFrame(view, today, now, true, "12.05.2026 10:10", false, false, {}, {}, {}, {}, {}, {}, {}, columnBar = {
+                    ColumnBar(emptyList(), emptyList(), null, false, {}, {}, {})
+                }) {
                     when (view) {
                         CalendarView.Agenda -> AgendaView(rows, window.copy(first = today), {})
                         CalendarView.Week -> TimeGrid(rows, today.minusDays(1), 7, now, {})

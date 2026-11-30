@@ -48,12 +48,13 @@ class CalendarRepository(
     val columns = db.columns()
     fun contacts(key: String) = db.events().contacts(key).map(::rankedContacts).flowOn(Dispatchers.Default)
 
-    suspend fun addPerson(key: String, contact: Contact) = perform(key) { account ->
+    suspend fun addPerson(key: String, contact: Contact, columnId: Long? = null) = perform(key) { account ->
         val row = personCalendar(key, contact)
         if (row.personAddress.equals(account.upn, true) || dao.snapshot(key).any { it.id == row.id }) return@perform
         db.withTransaction {
             dao.insertCalendars(listOf(row))
-            columns.assignIfUnfiled(key, row.id)
+            if (columnId != null && columns.exists(columnId)) columns.include(ColumnMember(columnId, key, row.id))
+            else columns.assignIfUnfiled(key, row.id)
         }
         if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
     }
@@ -105,6 +106,8 @@ class CalendarRepository(
         }
     }
 
+    val allCalendars = dao.allCalendars()
+    fun freeBusyCalendars(account: String) = db.events().freeBusyCalendars(account)
     val selectedCalendars = dao.selectedCalendars()
     val states = db.events().states()
     fun detail(account: String, calendar: String, event: String) = db.events().detail(account, calendar, event)
@@ -112,17 +115,34 @@ class CalendarRepository(
     fun search(query: String, body: Boolean, window: DateWindow, now: Instant) =
         db.events().search(query, body, window, now)
 
-    suspend fun select(key: String, id: String, selected: Boolean) = perform(key) { account ->
-        val calendar = dao.snapshot(key).find { it.id == id } ?: return@perform
-        if (calendar.selected == selected) return@perform
-        db.withTransaction {
+    // "Accounts" keeps its existing auto-assignment. The global picker can also select unfiled calendars.
+    suspend fun select(key: String, id: String, selected: Boolean, columnId: Long? = null,
+        globalPicker: Boolean = false, soleDefault: Long? = null) {
+        val activated = db.withTransaction {
+            val row = dao.snapshot(key).find { it.id == id } ?: return@withTransaction false
+            if (columnId != null) {
+                if (!columns.exists(columnId)) return@withTransaction false
+                val member = ColumnMember(columnId, key, id)
+                if (!selected) {
+                    columns.exclude(member)
+                    return@withTransaction false
+                }
+                columns.include(member)
+            } else if (globalPicker && !selected) {
+                if (soleDefault != null) columns.excludeFromSoleColumn(soleDefault, key, id)
+                if (columns.hasMembership(key, id)) return@withTransaction false
+            }
+            if (row.selected == selected) return@withTransaction false
             dao.select(key, id, selected)
-            if (selected) columns.assignIfUnfiled(key, id)
+            if (selected && columnId == null && (!globalPicker || soleDefault != null)) columns.assignIfUnfiled(key, id)
             db.events().reset(key, id)
             if (!selected) db.events().clear(key, id)
+            selected
         }
-        if (selected && account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED)
-            syncCalendar(Session(account), calendar.copy(selected = true))
+        if (activated) perform(key) { account ->
+            val row = dao.snapshot(key).find { it.id == id && it.selected } ?: return@perform
+            if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
+        } else onCalendarsChanged()
     }
 
     suspend fun sync() {
@@ -174,6 +194,14 @@ class CalendarRepository(
                     throw IOException(errorCode(failure))
                 }
                 throw failure
+            } finally {
+                // A local deselection can finish while an accepted write is being reconciled.
+                if (target.selected) db.withTransaction {
+                    if (!dao.isSelected(target.accountKey, target.id)) {
+                        db.events().clear(target.accountKey, target.id)
+                        db.events().reset(target.accountKey, target.id)
+                    }
+                }
             }
         }
 
@@ -348,6 +376,7 @@ class CalendarRepository(
             }
             val fullSuccess = full && fullFailure == null
             db.withTransaction {
+                if (calendar.selected && !dao.isSelected(key, id)) return@withTransaction
                 events.deleteRange(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
                 events.put(rows)
                 if (fullSuccess) events.trim(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
@@ -358,13 +387,16 @@ class CalendarRepository(
             }
         } catch (unavailable: FreeBusyUnavailable) {
             db.withTransaction {
+                if (calendar.selected && !dao.isSelected(key, id)) return@withTransaction
                 events.clear(key, id)
                 events.save(SyncState(key, id, lastSyncAt = now, freeBusyUnavailable = true))
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            events.save(old.copy(lastError = errorCode(failure), freeBusyUnavailable = false))
+            db.withTransaction {
+                if (!calendar.selected || dao.isSelected(key, id)) events.save(old.copy(lastError = errorCode(failure), freeBusyUnavailable = false))
+            }
             fullFailure?.takeIf(::requiresUi)?.let { throw it }
             if (requiresUi(failure)) throw failure
         }

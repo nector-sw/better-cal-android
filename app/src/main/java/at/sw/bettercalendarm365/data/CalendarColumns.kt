@@ -32,6 +32,18 @@ abstract class ColumnDao {
     protected abstract suspend fun ordered(): List<CalendarColumn>
     @Insert protected abstract suspend fun insert(column: CalendarColumn): Long
     @Update protected abstract suspend fun update(column: CalendarColumn)
+    @Query("UPDATE calendar_columns SET name=:name WHERE id=:id")
+    abstract suspend fun rename(id: Long, name: String)
+    @Query("SELECT EXISTS(SELECT 1 FROM calendar_columns WHERE id=:id)")
+    abstract suspend fun exists(id: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM column_calendars WHERE accountKey=:account AND calendarId=:calendar)")
+    abstract suspend fun hasMembership(account: String, calendar: String): Boolean
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun include(member: ColumnMember)
+    @Delete abstract suspend fun exclude(member: ColumnMember)
+    @Query("""DELETE FROM column_calendars WHERE columnId=:id AND accountKey=:account AND calendarId=:calendar
+        AND (SELECT count(*) FROM calendar_columns)=1""")
+    abstract suspend fun excludeFromSoleColumn(id: Long, account: String, calendar: String)
     @Insert protected abstract suspend fun insertMembers(rows: List<ColumnMember>)
     @Query("""INSERT INTO column_calendars(columnId, accountKey, calendarId)
         SELECT id, :account, :calendar FROM calendar_columns
@@ -46,6 +58,20 @@ abstract class ColumnDao {
     @Query("SELECT * FROM calendars") protected abstract suspend fun calendars(): List<CalendarRow>
 
     @Transaction
+    open suspend fun create(name: String, defaultName: String, soleDefault: Long? = null): Long {
+        val existing = ordered()
+        val first = when {
+            existing.isEmpty() -> insert(CalendarColumn(name = defaultName, position = 0))
+            soleDefault != null && existing.singleOrNull()?.id == soleDefault -> soleDefault.also { clearMembers(it) }
+            else -> null
+        }
+        if (first != null) {
+            insertMembers(calendars().filter { it.selected }.map { ColumnMember(first, it.accountKey, it.id) })
+        }
+        return insert(CalendarColumn(name = name.trim(), position = (existing.maxOfOrNull { it.position } ?: 0) + 1))
+    }
+
+    @Transaction
     open suspend fun save(id: Long?, name: String, keys: Set<Pair<String, String>>, defaultName: String) {
         require(name.isNotBlank())
         val existing = ordered()
@@ -54,11 +80,7 @@ abstract class ColumnDao {
         suspend fun assign(columnId: Long, members: Set<Pair<String, String>>) =
             insertMembers(members.map { ColumnMember(columnId, it.first, it.second) })
         val columnId = if (id == null) {
-            if (existing.isEmpty()) {
-                val selected = calendars.filter { it.selected }.map { it.accountKey to it.id }.toSet()
-                assign(insert(CalendarColumn(name = defaultName, position = 0)), selected)
-            }
-            insert(CalendarColumn(name = name.trim(), position = (existing.maxOfOrNull { it.position } ?: 0) + 1))
+            create(name, defaultName)
         } else {
             val column = existing.find { it.id == id }
             if (column == null) {

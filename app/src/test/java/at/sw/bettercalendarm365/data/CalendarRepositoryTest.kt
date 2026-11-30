@@ -165,6 +165,37 @@ class CalendarRepositoryTest {
         assertNull(db.events().state(key, id)!!.lastError)
     }
 
+    @Test fun deselectionDuringColumnSyncKeepsCalendarCacheEmpty() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val entered = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val service = object : CalendarService by GraphClient() {
+            override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
+                allowSchedule: Boolean, include: (Event) -> Boolean): List<Event> {
+                entered.complete(Unit)
+                finish.await()
+                return listOf(Event(key, calendar.id, "late", now.toEpochMilli(), now.plusSeconds(60).toEpochMilli()))
+            }
+        }
+        val repository = CalendarRepository(db, auth, service, clock)
+        val column = repository.columns.create("Studio", "Column 1")
+        val pending = launch { repository.select(key, "two", true, column) }
+        try {
+            withTimeout(5000) {
+                entered.await()
+                repository.select(key, "two", false, column)
+                assertTrue(db.dao().isSelected(key, "two"))
+                repository.select(key, "two", false, globalPicker = true)
+            }
+        } finally { finish.complete(Unit) }
+        pending.join()
+        assertNull(db.events().state(key, "two"))
+        assertNull(db.events().detail(key, "two", "late").first())
+        assertEquals(0, db.openHelper.readableDatabase.query(
+            "SELECT COUNT(*) FROM events WHERE calendarId='two'").use { it.moveToFirst(); it.getInt(0) })
+    }
+
     @Test fun newSelectionsJoinFirstColumnAndMembershipOutlivesDiscoveryAndSignOut() = runBlocking {
         val key = add("Lab")
         signIn(key)

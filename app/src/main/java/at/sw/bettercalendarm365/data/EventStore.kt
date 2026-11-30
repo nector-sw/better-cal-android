@@ -74,11 +74,12 @@ object EventSearch {
     private val spaces = Regex("[\\s\\p{Z}]+")
     fun normalize(value: String) = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(marks, "").replace("ß", "ss")
+    fun normalizedWords(query: String) = normalize(query).split(spaces).filter(String::isNotBlank)
     const val MAX_QUERY_LENGTH = 200
     fun tokens(query: String): List<String> {
         val bounded = query.take(MAX_QUERY_LENGTH).trim()
         if (bounded.length < 2) return emptyList()
-        return normalize(bounded).split(spaces).filter(String::isNotBlank).take(10).distinct()
+        return normalizedWords(bounded).take(10).distinct()
     }
     fun matches(e: Event, tokens: List<String>, body: Boolean) = !e.isFreeBusy && tokens.isNotEmpty() && tokens.all {
         it in e.searchText || (body && it in e.bodySearchText)
@@ -111,6 +112,8 @@ data class EventContacts(val organizerName: String, val organizerAddress: String
 
 @Dao
 interface EventDao {
+    @Query("SELECT calendarId FROM events WHERE accountId=:account GROUP BY calendarId HAVING MIN(isFreeBusy)=1")
+    fun freeBusyCalendars(account: String): Flow<List<String>>
     @Query("SELECT organizerName, organizerAddress, attendees FROM events WHERE accountId=:account AND NOT isFreeBusy")
     fun contacts(account: String): Flow<List<EventContacts>>
     @Query("DELETE FROM events WHERE accountId=:key AND calendarId=:calendar AND (eventId=:id OR seriesMasterId=:id)")

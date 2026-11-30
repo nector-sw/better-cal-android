@@ -1,10 +1,10 @@
 # BetterCalendar M365
 
-Native Android calendar for Microsoft 365, for sideloading on Android 15 or later. Version 0.5.0 (5) supports offline viewing and online event editing in English and German, with system light and dark modes.
+Native Android calendar for Microsoft 365, for sideloading on Android 15 or later. Version 0.5.1 (6) supports offline viewing and online event editing in English and German, with system light and dark modes.
 
 ## Calendar views, sync and search
 
-Choose Agenda, Day, Week or Month. Agenda starts today and loads more dates as you scroll. Tap an event for details or tap a month cell to open that day. The menu opens Accounts, where you can choose calendars for each registration.
+Choose Agenda, Day, Week or Month. Agenda starts today and loads more dates as you scroll. Tap an event for details or tap a month cell to open that day. Tap **Calendars ▾** below the view switcher to choose calendars across accounts. Tap **+ Column** to create a group.
 
 Selected calendars are cached in Room for twelve months on either side of today. Opening the app, pulling to refresh and the connected 30-minute background job refresh the previous seven days through the next sixty days. The first sync and daily updates fetch the full window. Deselecting a calendar clears its cache.
 
@@ -16,7 +16,7 @@ Use **+** to create an event, or hold an empty time slot or a day header to choo
 
 ## People, columns and free/busy
 
-Add a person under an account’s calendars to see their schedule. Microsoft 365 permissions determine whether event details or only availability are visible. Use Columns to group selected calendars for the day and week views. Free/busy shows your availability alongside the people you choose.
+Add a person under an account’s calendars to see their schedule. Microsoft 365 permissions determine whether event details or only availability are visible. In Day, tap a column header to edit its calendars. In Agenda, Week and Month, tap a column to select it and tap it again to edit. Free/busy shows your availability alongside the people you choose.
 
 ## Reminders
 
@@ -48,7 +48,7 @@ The first build downloads Gradle, Maven dependencies and Robolectric’s Android
 
 Debug and release use `~/.config/bettercalendarm365/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). A relative `storeFile` resolves against that file’s directory. Override the path with `-PbettercalendarKeystoreProperties=/absolute/path/to/keystore.properties`. Both debug and release APK packaging require the shared key. Unit and screenshot tests can run without it.
 
-The release APK is copied to `release/BetterCalendar-0.5.0.apk`. R8 is disabled.
+The release APK is copied to `release/BetterCalendar-0.5.1.apk`. R8 is disabled.
 
 ## Source layout
 

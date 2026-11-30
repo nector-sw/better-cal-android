@@ -50,6 +50,8 @@ interface CalendarDao {
 
     @Query("SELECT * FROM calendars WHERE canEdit ORDER BY accountKey, isDefault DESC, name COLLATE NOCASE, id")
     fun writableCalendars(): Flow<List<CalendarRow>>
+    @Query("SELECT * FROM calendars ORDER BY accountKey, isDefault DESC, name COLLATE NOCASE, id")
+    fun allCalendars(): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE selected")
     fun selectedCalendars(): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE accountKey = :key ORDER BY isDefault DESC, name COLLATE NOCASE, id")
@@ -60,6 +62,8 @@ interface CalendarDao {
     suspend fun clear(key: String)
     @Delete suspend fun deleteCalendars(rows: List<CalendarRow>)
     @Upsert suspend fun insertCalendars(rows: List<CalendarRow>)
+    @Query("SELECT EXISTS(SELECT 1 FROM calendars WHERE accountKey=:key AND id=:id AND selected)")
+    suspend fun isSelected(key: String, id: String): Boolean
     @Query("UPDATE calendars SET selected = :selected WHERE accountKey = :key AND id = :id")
     suspend fun select(key: String, id: String, selected: Boolean)
     @Query("SELECT EXISTS(SELECT 1 FROM accounts WHERE `key` != :key AND msalId = :id)")

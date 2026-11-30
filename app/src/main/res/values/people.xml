@@ -28,4 +28,14 @@
     <string name="fb_retry">Retry</string>
     <string name="fb_remove">Remove %1$s</string>
     <string name="save_column">Save column</string>
+    <string name="calendar_query">Search calendars</string>
+    <string name="calendar_no_matches">No calendars found</string>
+    <string name="shared_calendar">Shared</string>
+    <string name="person_calendar">Person</string>
+    <string name="availability_only">Free/busy only</string>
+    <string name="rename_column">Rename column</string>
+    <string name="delete_column">Delete column</string>
+    <string name="numbered_column">Column %1$d</string>
+    <string name="choose_account">Choose account</string>
+    <string name="close_picker">Close</string>
 </resources>

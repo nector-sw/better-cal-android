@@ -39,8 +39,8 @@ internal fun dayColumnWidth(available: Float, count: Int) = maxOf(120f, (availab
                 Row(Modifier.horizontalScroll(horizontal)) {
                     val editLabel = stringResource(R.string.edit_column)
                     columns.forEach { (column, _) ->
-                        Text(column.name + if (column.id > 0) " ▾" else "", Modifier.width(width)
-                            .clickable(enabled = column.id > 0, role = Role.Button, onClickLabel = editLabel) { edit(column.id) }
+                        Text(column.name + " ▾", Modifier.width(width)
+                            .clickable(role = Role.Button, onClickLabel = editLabel) { edit(column.id) }
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                     }

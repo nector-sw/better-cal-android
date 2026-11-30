@@ -52,7 +52,7 @@ private data class Destination(
 ) : java.io.Serializable
 
 @Composable internal fun CalendarHome(repository: CalendarRepository, accounts: List<Account>, busy: Boolean,
-    refresh: () -> Unit, accountsPage: () -> Unit, diagnostics: () -> Unit, visible: Boolean = true, columnsPage: () -> Unit = {}, freeBusy: () -> Unit = {}) {
+    refresh: () -> Unit, accountsPage: () -> Unit, diagnostics: () -> Unit, visible: Boolean = true, columnsPage: () -> Unit = {}, freeBusy: () -> Unit = {}, actionScope: kotlinx.coroutines.CoroutineScope? = null) {
     val now by produceState(ZonedDateTime.now()) {
         while (true) { value = ZonedDateTime.now(); delay(60_000 - System.currentTimeMillis() % 60_000) }
     }
@@ -97,10 +97,23 @@ private data class Destination(
     val states by repository.states.collectAsStateWithLifecycle(emptyList())
     val online = connected()
     var detail by rememberSaveable { mutableStateOf<Entry?>(null) }
-    val calendars by repository.selectedCalendars.collectAsStateWithLifecycle(emptyList())
+    val allCalendars by repository.allCalendars.collectAsStateWithLifecycle(emptyList())
+    val calendars = allCalendars.filter { it.selected }
     val writable by repository.writableCalendars.collectAsStateWithLifecycle(emptyList())
     val selected = calendars.map { it.accountKey to it.id }.toSet()
-    val columns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
+    val storedColumns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
+    val defaultName = stringResource(R.string.first_column)
+    val resources = LocalContext.current.resources
+    // Older versions materialized the first column with its localized name when a second was added.
+    val context = LocalContext.current
+    val defaultNames = remember(context) {
+        listOf(java.util.Locale.ENGLISH, java.util.Locale.GERMAN).map { language ->
+            val config = android.content.res.Configuration(resources.configuration).apply { setLocale(language) }
+            context.createConfigurationContext(config).getString(R.string.first_column)
+        }.toSet()
+    }
+    val soleDefault = storedColumns.singleOrNull()?.column?.takeIf { it.position == 0 && it.name in defaultNames }
+    val columns = if (soleDefault != null) emptyList() else storedColumns
     var activeColumn by rememberSaveable { mutableStateOf<Long?>(null) }
     val visibleKeys = columnKeys(columns, activeColumn, selected)
     val scopedRows = rows?.filter { it.event.accountId to it.event.calendarId in visibleKeys }
@@ -143,13 +156,21 @@ private data class Destination(
         return
     }
     var editingColumn by rememberSaveable { mutableStateOf<Long?>(null) }
-    val scope = rememberCoroutineScope()
-    columns.find { it.column.id == editingColumn }?.let { currentColumn ->
-        val defaultName = stringResource(R.string.first_column)
-        ColumnEditor(currentColumn, calendars, accounts, { editingColumn = null }) { name, keys ->
-            scope.launch { repository.columns.save(currentColumn.column.id, name, keys, defaultName) }
-            editingColumn = null
-        }
+    val uiScope = rememberCoroutineScope()
+    val scope = actionScope ?: uiScope
+    val edited = columns.find { it.column.id == editingColumn }
+    if (editingColumn == 0L || edited != null) key(editingColumn) {
+        val id = edited?.column?.id
+        CalendarPickerRoute(repository, accounts, allCalendars, edited, columns.flatMap { it.keys }.toSet(),
+            dismiss = { editingColumn = null },
+            select = { row, selected -> scope.launch { repository.select(row.accountKey, row.id, selected, id, globalPicker = id == null, soleDefault = soleDefault?.id) } },
+            rename = { name -> if (id != null) scope.launch { repository.columns.rename(id, name) } },
+            delete = { if (id != null) scope.launch {
+                repository.columns.delete(id)
+                if (activeColumn == id) activeColumn = null
+                editingColumn = null
+            } },
+            addPerson = { account, contact -> scope.launch { repository.addPerson(account.key, contact, id) } })
     }
     if (detail != null) {
         val e = detail!!.event
@@ -178,8 +199,20 @@ private data class Destination(
             },
             ::move, { setDay(today) }, ::openSearch,
             accountsPage, diagnostics, columnsPage, freeBusy, swipeDays = view != CalendarView.Day || columns.isEmpty(),
+            columnBar = {
+                ColumnBar(columns, allCalendars, activeColumn, view == CalendarView.Day, { activeColumn = it },
+                    { editingColumn = it ?: 0L }, {
+                        val names = columns.map { it.column.name }.toSet()
+                        val name = generateSequence(2) { it + 1 }.map { resources.getString(R.string.numbered_column, it) }
+                            .first { it !in names }
+                        uiScope.launch {
+                            val id = repository.columns.create(name, defaultName, soleDefault?.id)
+                            activeColumn = id
+                            editingColumn = id
+                        }
+                    })
+            },
             create = { creating = anchor.atTime(now.hour, if (now.minute < 30) 0 else 30).plusMinutes(30) }) {
-            if (columns.isNotEmpty() && view != CalendarView.Day) ColumnSwitcher(columns, activeColumn) { activeColumn = it }
             contentState.SaveableStateProvider(view.name) {
                 when (view) {
                     CalendarView.Agenda -> if (scopedRows != null) key(day) { AgendaView(scopedRows, window, { detail = it },
@@ -190,7 +223,7 @@ private data class Destination(
                             states.none { it.accountId == account && it.calendarId == calendar && it.covers(anchor) }
                         }) Section(stringResource(R.string.day_not_cached))
                         if (view == CalendarView.Day && columns.isNotEmpty())
-                            ColumnDayGrid(dayColumns, entries, first, now, focusCalendar = current.searchCalendar, edit = { editingColumn = it },
+                            ColumnDayGrid(dayColumns, entries, first, now, focusCalendar = current.searchCalendar, edit = { editingColumn = it.coerceAtLeast(0) },
                                 create = { time, column ->
                                     val keys = column.keys
                                     createTarget = writable.firstOrNull { it.accountKey to it.id in keys }?.let { it.accountKey to it.id }
@@ -210,7 +243,7 @@ private data class Destination(
     online: Boolean, sync: String?, error: Boolean, busy: Boolean, refresh: () -> Unit,
     switch: (CalendarView) -> Unit, move: (Long) -> Unit, today: () -> Unit, search: () -> Unit,
     accounts: () -> Unit, diagnostics: () -> Unit, columns: () -> Unit = {}, freeBusy: () -> Unit = {},
-    swipeDays: Boolean = true, create: () -> Unit = {}, content: @Composable () -> Unit) {
+    swipeDays: Boolean = true, columnBar: @Composable () -> Unit = {}, create: () -> Unit = {}, content: @Composable () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val labels = listOf(R.string.agenda, R.string.day, R.string.week, R.string.month)
     val prefs = editorPrefs()
@@ -246,6 +279,7 @@ private data class Destination(
                 FilterChip(selected = view == v, onClick = { switch(v) }, label = { Text(stringResource(labels[i])) })
             }
         }
+        columnBar()
         val monthPattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMMy")
         val heading = when (view) {
             CalendarView.Month -> anchor.format(DateTimeFormatter.ofPattern(monthPattern, locale))

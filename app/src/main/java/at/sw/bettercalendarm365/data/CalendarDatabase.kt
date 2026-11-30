@@ -32,6 +32,7 @@ data class CalendarRow(
     val isDefault: Boolean,
     val selected: Boolean,
     val groupId: String? = null,
+    @ColumnInfo(defaultValue = "0") val hasExternalOwner: Boolean = false,
 )
 
 @Dao
@@ -60,7 +61,7 @@ interface CalendarDao {
     suspend fun hasOtherBinding(key: String, id: String): Boolean
 }
 
-@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class], version = 2, exportSchema = true)
+@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class], version = 3, exportSchema = true)
 abstract class CalendarDatabase : RoomDatabase() {
     abstract fun events(): EventDao
     abstract fun dao(): CalendarDao

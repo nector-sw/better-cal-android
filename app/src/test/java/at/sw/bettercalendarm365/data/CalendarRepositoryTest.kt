@@ -129,6 +129,21 @@ class CalendarRepositoryTest {
         assertEquals(two, repo.accounts.first().single().key)
     }
 
+    @Test fun selectedCalendarsWithKnownOtherOwnersDoNotSupplyReminders() = runBlocking {
+        val key = add("Team")
+        remote = listOf(GraphCalendar("own", "Own", owner = Owner(address = "TEST@lab.example")),
+            GraphCalendar("shared", "Shared", owner = Owner(address = "other@lab.example")),
+            GraphCalendar("unknown", "Unknown"))
+        signIn(key)
+        for (calendar in remote) {
+            repo.select(key, calendar.id, true)
+            db.events().put(listOf(Event(key, calendar.id, "reminder", now.toEpochMilli(), now.plusSeconds(60).toEpochMilli(),
+                isReminderOn = true)))
+        }
+        val rows = db.events().reminders(LocalDate.now(clock).toString(), clock.millis(), clock.millis() + 60_000)
+        assertEquals(setOf("own", "unknown"), rows.map { it.event.calendarId }.toSet())
+    }
+
     @Test fun failedSyncKeepsSnapshotAndSignOutKeepsLoginHint() = runBlocking {
         val key = add("Test")
         assertEquals(AccountState.SIGN_IN_NEEDED, db.dao().account(key)?.state)
@@ -229,10 +244,10 @@ class CalendarRepositoryTest {
         assertTrue(repo.calendars(key).first().isEmpty())
     }
 
-    @Test fun exportedV2SchemaMatchesTheDatabaseRoomCreates() {
-        val file = File("schemas/${CalendarDatabase::class.java.name}/2.json")
-        val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
+    @Test fun exportedSchemaMatchesTheDatabaseRoomCreates() {
         val sqlite = db.openHelper.readableDatabase
+        val file = File("schemas/${CalendarDatabase::class.java.name}/${sqlite.version}.json")
+        val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
         assertEquals(sqlite.version, schema.getValue("version").jsonPrimitive.int)
         sqlite.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use { cursor ->
             assertTrue(cursor.moveToFirst())

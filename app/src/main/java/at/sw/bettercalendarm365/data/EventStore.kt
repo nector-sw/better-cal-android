@@ -28,6 +28,8 @@ data class Event(
     val joinUrl: String? = null, val webLink: String? = null, val categories: String = "[]",
     val bodyText: String = "", val lastModified: String? = null, val changeKey: String? = null,
     val searchText: String = "", val bodySearchText: String = "",
+    @ColumnInfo(defaultValue = "0") val isReminderOn: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val reminderMinutesBeforeStart: Int = 0,
 ) {
     fun sameId(other: Event) = accountId == other.accountId && calendarId == other.calendarId && eventId == other.eventId
     fun start(zone: ZoneId): ZonedDateTime = allDayStartDate?.let { LocalDate.parse(it).atStartOfDay(zone) }
@@ -85,8 +87,24 @@ private const val ENTRIES = """SELECT e.*, c.name AS calendarName, c.color, a.la
  FROM events e JOIN calendars c ON c.accountKey=e.accountId AND c.id=e.calendarId
  JOIN accounts a ON a.key=e.accountId WHERE c.selected AND """
 
+private const val ACTIVE = ENTRIES + "a.state != 'SIGN_IN_NEEDED' AND a.msalId IS NOT NULL AND "
+
 @Dao
 interface EventDao {
+    @Query(ACTIVE + "NOT c.hasExternalOwner AND isReminderOn AND NOT isCancelled AND responseStatus != 'declined' AND " +
+        "((isAllDay AND allDayEndDate > :today) OR (NOT isAllDay AND endUtcMillis >= :now " +
+        "AND startUtcMillis - reminderMinutesBeforeStart * 60000 <= :horizon))")
+    suspend fun reminders(today: String, now: Long, horizon: Long): List<Entry>
+
+    @Query(ACTIVE + "e.accountId=:account AND e.calendarId=:calendar AND e.eventId=:event")
+    fun detail(account: String, calendar: String, event: String): Flow<Entry?>
+
+    // The widget uses the device zone. Limit before materializing event bodies and attendees.
+    @Query(ACTIVE + OVERLAP + " ORDER BY max(:first, CASE WHEN isAllDay THEN allDayStartDate ELSE " +
+        "date(startUtcMillis / 1000.0, 'unixepoch', 'localtime') END), isAllDay DESC, startUtcMillis, subject, " +
+        "accountId, calendarId, eventId LIMIT :limit")
+    fun agenda(first: String, until: String, start: Long, end: Long, limit: Int): Flow<List<Entry>>
+
     @Upsert suspend fun put(rows: List<Event>)
     @Upsert suspend fun save(state: SyncState)
     @Query("SELECT * FROM sync_state") fun states(): Flow<List<SyncState>>

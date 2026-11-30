@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 
 internal const val EVENT_FIELDS = "id,seriesMasterId,type,subject,start,end,isAllDay,originalStartTimeZone," +
     "originalEndTimeZone,location,organizer,attendees,responseStatus,showAs,sensitivity,isCancelled," +
-    "isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,categories,body,lastModifiedDateTime,changeKey"
+    "isReminderOn,reminderMinutesBeforeStart,isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,categories,body,lastModifiedDateTime,changeKey"
 
 internal fun decodeClaims(header: List<String>): String? {
     val encoded = header.firstNotNullOfOrNull {
@@ -79,6 +79,8 @@ internal fun JsonObject.toEvent(accountId: String, calendarId: String): Event {
         location = location, organizerName = name, organizerAddress = address, attendees = Json.encodeToString(people),
         responseStatus = obj("responseStatus").str("response").orEmpty(), showAs = str("showAs").orEmpty(),
         sensitivity = str("sensitivity").orEmpty(), isCancelled = str("isCancelled").toBoolean(),
+        isReminderOn = str("isReminderOn").toBoolean(),
+        reminderMinutesBeforeStart = str("reminderMinutesBeforeStart")?.toIntOrNull() ?: 0,
         isOnlineMeeting = str("isOnlineMeeting").toBoolean(),
         joinUrl = obj("onlineMeeting").str("joinUrl")?.takeIf(String::isNotBlank) ?: str("onlineMeetingUrl"),
         webLink = str("webLink"), categories = Json.encodeToString(tags), bodyText = body,

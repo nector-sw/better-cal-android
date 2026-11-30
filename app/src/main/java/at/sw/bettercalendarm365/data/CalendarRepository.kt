@@ -22,6 +22,7 @@ class CalendarRepository(
     private val auth: AccountAuth,
     private val graph: CalendarService,
     private val clock: Clock = Clock.systemDefaultZone(),
+    private val onCalendarsChanged: suspend () -> Unit = {},
 ) {
     private val dao = db.dao()
     private val operations = Mutex()
@@ -36,6 +37,7 @@ class CalendarRepository(
 
     val selectedCalendars = dao.selectedCalendars()
     val states = db.events().states()
+    fun detail(account: String, calendar: String, event: String) = db.events().detail(account, calendar, event)
     fun entries(window: DateWindow) = db.events().entries(window)
     fun search(query: String, body: Boolean, window: DateWindow, now: Instant) =
         db.events().search(query, body, window, now)
@@ -104,9 +106,12 @@ class CalendarRepository(
         val (me, calendars) = session.read { graph.me(it) to graph.calendars(it) }
         val selected = db.withTransaction {
             val previous = dao.snapshot(account.key).associateBy { it.id }
+            val ownAddresses = listOfNotNull(me.mail, me.userPrincipalName, account.upn)
             val rows = calendars.distinctBy { it.id }.map {
+                val owner = it.owner?.address?.trim().orEmpty()
                 CalendarRow(account.key, it.id, it.name, it.hexColor?.takeIf(String::isNotBlank) ?: it.color, it.canEdit,
-                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId)
+                    it.isDefaultCalendar, previous[it.id]?.selected ?: it.isDefaultCalendar, it.groupId,
+                    hasExternalOwner = owner.isNotEmpty() && ownAddresses.none { address -> owner.equals(address, true) })
             }
             val ids = rows.mapTo(mutableSetOf()) { it.id }
             dao.deleteCalendars(previous.values.filter { it.id !in ids })
@@ -240,6 +245,7 @@ class CalendarRepository(
                     }))
             }
         }
+        onCalendarsChanged()
     }
 
     private fun requiresUi(failure: Exception) = failure is ClaimsRequired || failure is MsalUiRequiredException || failure is SignInNeeded ||

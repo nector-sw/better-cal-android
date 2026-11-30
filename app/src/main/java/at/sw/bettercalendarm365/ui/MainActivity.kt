@@ -18,12 +18,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import at.sw.bettercalendarm365.*
 import at.sw.bettercalendarm365.core.formatExpiry
 import at.sw.bettercalendarm365.data.Account
+import at.sw.bettercalendarm365.data.AccountState
+import at.sw.bettercalendarm365.reminders.reconcileReminders
 import at.sw.bettercalendarm365.data.CalendarRepository
 import java.time.ZoneId
 import kotlinx.coroutines.launch
@@ -53,15 +56,35 @@ class AccountActions : ViewModel() {
 class MainActivity : ComponentActivity() {
     private val actions by viewModels<AccountActions>()
 
+    private var eventAddress by mutableStateOf<List<String>?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        eventAddress = intent.eventAddress()
+    }
+
+    private fun closeLinkedEvent() {
+        eventAddress = null
+        intent.removeExtra("event")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        eventAddress = intent.eventAddress()
         enableEdgeToEdge()
         val app = application as CalendarApplication
         at.sw.bettercalendarm365.data.CalendarWorker.schedule(this)
-        if (savedInstanceState == null) actions.run { app.repository.sync() }
+        if (savedInstanceState == null) {
+            lifecycleScope.launch { reconcileReminders(this@MainActivity, rearm = true) }
+            actions.run { app.repository.sync() }
+        }
         setContent {
             CalendarTheme {
-                CalendarApp(app.repository, actions) { account -> app.auth.interactive(this, account) }
+                val address = eventAddress
+                if (address != null) {
+                    LinkedEvent(app.repository, address, ::closeLinkedEvent)
+                } else CalendarApp(app.repository, actions) { account -> app.auth.interactive(this, account) }
             }
         }
     }
@@ -73,6 +96,7 @@ private enum class Screen { HOME, ACCOUNTS, ADD, CALENDARS, DIAGNOSTICS }
 internal fun CalendarApp(repository: CalendarRepository, actions: AccountActions,
     signIn: suspend (Account) -> at.sw.bettercalendarm365.auth.Identity) {
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
+    AskForReminders(accounts.any { it.state == AccountState.SIGNED_IN })
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var key by rememberSaveable { mutableStateOf("") }
     val back = {
@@ -132,6 +156,7 @@ private fun Diagnostics(accounts: List<Account>) {
     val locale = LocalConfiguration.current.locales[0]
     Page(stringResource(R.string.diagnostics)) {
         Text(stringResource(R.string.version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+        ReminderSettings()
         accounts.forEach { account ->
             HorizontalDivider()
             Text(account.label, style = MaterialTheme.typography.titleLarge)

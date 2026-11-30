@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.json)
     implementation(libs.coroutines)
     implementation(libs.work)
+    implementation(libs.glance)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.work.testing)

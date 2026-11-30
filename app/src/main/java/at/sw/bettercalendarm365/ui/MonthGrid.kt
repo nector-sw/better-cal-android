@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -63,7 +62,7 @@ internal class MonthEntries(rows: List<Entry>, private val zone: ZoneId) {
 
 @Composable internal fun MonthView(rows: List<Entry>, anchor: LocalDate, now: ZonedDateTime,
     createDay: ((LocalDate) -> Unit)? = null, open: (Entry) -> Unit = {}, continuous: Boolean = true,
-    jumpTo: LocalDate? = anchor, jumpRequest: Int = 0, onVisibleMonth: (YearMonth) -> Unit = {},
+    jumpTo: LocalDate? = anchor, jumpRequest: Int = 0, navigationMonth: YearMonth? = null, onVisibleMonth: (YearMonth) -> Unit = {},
     onVisibleRange: (LocalDate, LocalDate) -> Unit = { _, _ -> }, choose: (LocalDate) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val first = weekStart(anchor.withDayOfMonth(1), locale)
@@ -89,7 +88,8 @@ internal class MonthEntries(rows: List<Entry>, private val zone: ZoneId) {
             }
             if (continuous) {
                 val height = maxOf(minimum, maxHeight / 5)
-                ContinuousWeeks(anchor, jumpTo, jumpRequest, locale, onVisibleMonth, onVisibleRange) { start, dominant ->
+                val leadingWeeks = if (maxHeight >= height * 3) 1L else 0L
+                ContinuousWeeks(anchor, jumpTo, jumpRequest, navigationMonth, leadingWeeks, locale, onVisibleMonth, onVisibleRange) { start, dominant ->
                     week(start, dominant, height)
                 }
             } else {
@@ -125,42 +125,46 @@ private fun viewport(info: LazyListLayoutInfo): MonthViewport? {
         LocalDate.ofEpochDay(visible.last().key as Long).plusWeeks(1), area.maxBy { it.value }.key)
 }
 
-@Composable private fun ContinuousWeeks(anchor: LocalDate, jumpTo: LocalDate?, jumpRequest: Int, locale: Locale,
-    onVisibleMonth: (YearMonth) -> Unit, onVisibleRange: (LocalDate, LocalDate) -> Unit,
+@Composable private fun ContinuousWeeks(anchor: LocalDate, jumpTo: LocalDate?, jumpRequest: Int, navigationMonth: YearMonth?,
+    leadingWeeks: Long, locale: Locale, onVisibleMonth: (YearMonth) -> Unit, onVisibleRange: (LocalDate, LocalDate) -> Unit,
     week: @Composable (LocalDate, YearMonth) -> Unit) = key(weekStart(LocalDate.ofEpochDay(0), locale)) {
     val center = weekStart(jumpTo ?: anchor, locale)
     var first by rememberSaveable { mutableStateOf(center.minusWeeks(110)) }
     var until by rememberSaveable { mutableStateOf(center.plusWeeks(111)) }
     val count = ((until.toEpochDay() - first.toEpochDay()) / 7).toInt()
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = 109)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = 110 - leadingWeeks.toInt())
     var lastJump by rememberSaveable { mutableStateOf(jumpTo) }
     var lastRequest by rememberSaveable { mutableIntStateOf(jumpRequest) }
     var dominant by rememberSaveable { mutableStateOf(YearMonth.from(center)) }
     val reportMonth by rememberUpdatedState(onVisibleMonth)
     val reportRange by rememberUpdatedState(onVisibleRange)
-    LaunchedEffect(jumpTo, jumpRequest) {
+    LaunchedEffect(jumpTo, jumpRequest, leadingWeeks) {
         if (jumpTo != null && (lastJump != jumpTo || lastRequest != jumpRequest)) {
-            val target = weekStart(jumpTo, locale).minusWeeks(1)
+            val target = weekStart(jumpTo, locale).minusWeeks(leadingWeeks)
             if (target < first || target.plusWeeks(6) > until) {
                 first = minOf(first, target.minusWeeks(110))
                 until = maxOf(until, target.plusWeeks(111))
                 val expanded = ((until.toEpochDay() - first.toEpochDay()) / 7).toInt()
                 snapshotFlow { list.layoutInfo.totalItemsCount }.first { it >= expanded }
             }
-            list.animateScrollToItem(((target.toEpochDay() - first.toEpochDay()) / 7).toInt())
+            list.scrollToItem(((target.toEpochDay() - first.toEpochDay()) / 7).toInt())
         }
         lastJump = jumpTo
         lastRequest = jumpRequest
     }
-    LaunchedEffect(list) {
+    LaunchedEffect(list, jumpTo, jumpRequest, navigationMonth, leadingWeeks) {
         var reportedMonth: YearMonth? = null
         var reportedRange: Pair<LocalDate, LocalDate>? = null
         // Coalesce a gesture/fling into its settled viewport. Keys still identify the right dates after a prepend.
-        snapshotFlow { viewport(list.layoutInfo)?.let { it to list.isScrollInProgress } }.filterNotNull().collect { (view, scrolling) ->
-            if (view.dominant != reportedMonth) {
-                dominant = view.dominant
-                reportMonth(view.dominant)
-                reportedMonth = view.dominant
+        snapshotFlow {
+            if (lastJump == jumpTo && lastRequest == jumpRequest) viewport(list.layoutInfo)?.let { it to list.isScrollInProgress } else null
+        }.filterNotNull().collect { (view, scrolling) ->
+            val month = if (navigationMonth != null && view.first == center.minusWeeks(leadingWeeks) &&
+                list.firstVisibleItemScrollOffset == 0) navigationMonth else view.dominant
+            if (!scrolling && month != reportedMonth) {
+                dominant = month
+                reportMonth(month)
+                reportedMonth = month
             }
             val range = view.first to view.until
             if (!scrolling && range != reportedRange) {
@@ -225,7 +229,7 @@ private fun viewport(info: LazyListLayoutInfo): MonthViewport? {
 @Composable private fun MonthBar(bar: BarSegment, zone: ZoneId, cells: List<MonthCell>, open: (Entry) -> Unit,
     createDay: ((LocalDate) -> Unit)?, modifier: Modifier) {
     val color = tint(bar.entry)
-    val ink = if (color.luminance() > .179f) Color.Black else Color.White
+    val ink = barTextColor(color)
     val start = if (bar.before) 0.dp else 4.dp
     val end = if (bar.after) 0.dp else 4.dp
     val markers = chipMarkers(bar.entry.event)

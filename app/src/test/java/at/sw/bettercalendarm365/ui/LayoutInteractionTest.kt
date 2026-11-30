@@ -1,5 +1,6 @@
 package at.sw.bettercalendarm365.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
@@ -18,18 +19,35 @@ import org.robolectric.annotation.Config
 import kotlinx.coroutines.runBlocking
 
 class VisibleCalendarTest {
-    @Test fun unionUsesAccountAndCalendarAndOnlyIncludesSelectedMembers() {
+    @Test fun visibleUnionIncludesUnfiledSelections() {
         val a = "a" to "team"
         val b = "b" to "team"
+        val unfiled = "a" to "unassigned"
         val columns = listOf(ColumnSelection(CalendarColumn(1, "First", 0), listOf(ColumnMember(1, a.first, a.second))),
             ColumnSelection(CalendarColumn(2, "Second", 1), listOf(ColumnMember(2, a.first, a.second),
                 ColumnMember(2, b.first, b.second), ColumnMember(2, "a", "inactive"))))
-        val selected = setOf(a, b, "a" to "unassigned")
-        for ((ids, keys) in listOf(null to setOf(a, b), setOf(1L) to setOf(a), setOf(1L, 2L) to setOf(a, b),
-            setOf(2L, 9L) to setOf(a, b), setOf(9L) to emptySet(), emptySet<Long>() to emptySet())) {
-            assertEquals(ids.toString(), keys, visibleCalendarKeys(columns, ids, selected))
+        val selected = setOf(a, b, unfiled)
+        for ((ids, keys) in listOf(setOf(1L) to setOf(a, unfiled), setOf(1L, 2L) to selected,
+            setOf(2L, 9L) to selected, setOf(9L) to setOf(unfiled), emptySet<Long>() to setOf(unfiled))) {
+            val grid = gridColumns(columns, ids, selected, "Unfiled")
+            assertEquals(ids.toString(), keys, grid.flatMap { it.keys }.toSet().intersect(selected))
         }
     }
+
+    @Test fun hiddenIdsAllowNewColumnsAndRecoverFromDeletion() {
+        assertEquals(setOf(2L, 3L), visibleColumnIds(setOf(1L, 2L, 3L), setOf(1L)))
+        assertEquals(setOf(1L), visibleColumnIds(setOf(1L), setOf(1L, 7L)))
+    }
+
+    @Test fun columnTargetRequiresSelectedWritableMembership() {
+        val row = CalendarRow("a", "first", "First", null, true, true, true)
+        val column = ColumnSelection(CalendarColumn(1, "Team", 0), listOf(ColumnMember(1, "a", "first")))
+        for (invalid in listOf(row.copy(selected = false), row.copy(canEdit = false), row.copy(accountKey = "b"))) {
+            assertEquals(null, columnCreateTarget(column, listOf(invalid)))
+            assertEquals("a" to "first", columnCreateTarget(column, listOf(invalid, row)))
+        }
+    }
+
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -142,6 +160,47 @@ class LayoutInteractionTest {
                 swipe(center, center.copy(y = center.y + 250.dp.toPx()))
             }
             compose.runOnIdle { assertEquals(1, calls) }
+        }
+    }
+
+    @Test fun shortMonthSwipesAdvanceThroughConsecutiveMonths() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as CalendarApplication
+        Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
+            val repo = CalendarRepository(db, app.auth, GraphClient())
+            val midNovember = java.time.Clock.offset(clock, java.time.Duration.ofDays(-15))
+            compose.setContent {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(300.dp)) {
+                    CalendarHome(repo, emptyList(), false, {}, {}, {}, clock = midNovember)
+                }
+            }
+            navigate("Month")
+            val title = compose.onNodeWithText("November 2026")
+            title.assertIsDisplayed()
+            for (month in listOf("December 2026", "January 2027", "February 2027")) {
+                compose.onNodeWithTag("calendar-content").performTouchInput { swipeLeft() }
+                compose.onNodeWithText(month).assertIsDisplayed()
+                compose.onNodeWithText(month.take(3) + " 1").assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test fun scrolledMonthSuppliesDraftAndDayAndWeekDates() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as CalendarApplication
+        Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
+            val repo = CalendarRepository(db, app.auth, GraphClient())
+            compose.setContent { CalendarHome(repo, emptyList(), false, {}, {}, {}, clock = clock) }
+            navigate("Month")
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(135)
+            compose.onNodeWithText("June 2027").assertIsDisplayed()
+            compose.onNodeWithContentDescription("New event").performClick()
+            compose.onAllNodesWithText("Jun 1, 2027").onFirst().assertExists()
+            compose.onNodeWithText("Back").performClick()
+            navigate("Day")
+            compose.onNodeWithText("Tue, Jun 1").assertIsDisplayed()
+            navigate("Month")
+            navigate("Week")
+            compose.onNodeWithText(periodTitle(CalendarView.Week, java.time.LocalDate.of(2027, 6, 1), java.util.Locale.US)).assertIsDisplayed()
+            Unit
         }
     }
 

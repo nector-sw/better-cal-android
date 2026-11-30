@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
-import at.sw.bettercalendarm365.data.ColumnSelection
+import at.sw.bettercalendarm365.data.*
 
 internal enum class CalendarLayoutMode { Top, Dock }
 
@@ -15,9 +15,13 @@ internal class UiSettings(private val prefs: SharedPreferences, legacyConfirm: B
         private set
     var confirm by mutableStateOf(prefs.getBoolean("confirm", legacyConfirm))
         private set
-    // An absent preference follows all columns, including newly created ones.
-    var visibleIds by mutableStateOf(prefs.getStringSet("visible_columns", null)?.mapNotNull(String::toLongOrNull)?.toSet())
+    var hiddenIds by mutableStateOf(prefs.hiddenColumnIds())
         private set
+
+    fun migrateVisibleColumns(ids: Set<Long>) {
+        val legacy = prefs.getStringSet("visible_columns", null) ?: return
+        hideColumns(ids - legacy.mapNotNull(String::toLongOrNull).toSet())
+    }
 
     fun chooseMode(value: CalendarLayoutMode) {
         mode = value
@@ -31,11 +35,16 @@ internal class UiSettings(private val prefs: SharedPreferences, legacyConfirm: B
         confirm = value
         prefs.edit().putBoolean("confirm", value).apply()
     }
-    fun showColumns(ids: Set<Long>?) {
-        visibleIds = ids
-        prefs.edit().putStringSet("visible_columns", ids?.map(Long::toString)?.toSet()).apply()
+    fun hideColumns(ids: Set<Long>) {
+        hiddenIds = ids
+        prefs.edit().remove("visible_columns").putStringSet("hidden_columns", ids.map(Long::toString).toSet()).apply()
     }
 }
+
+internal fun SharedPreferences.hiddenColumnIds() =
+    getStringSet("hidden_columns", null).orEmpty().mapNotNull(String::toLongOrNull).toSet()
+
+internal fun visibleColumnIds(all: Set<Long>, hidden: Set<Long>) = (all - hidden).ifEmpty { all }
 
 @Composable internal fun rememberUiSettings(): UiSettings {
     val context = LocalContext.current
@@ -44,6 +53,17 @@ internal class UiSettings(private val prefs: SharedPreferences, legacyConfirm: B
         legacy.getBoolean("confirm", true)) }
 }
 
-internal fun visibleCalendarKeys(columns: List<ColumnSelection>, visible: Set<Long>?,
-    selected: Set<Pair<String, String>>): Set<Pair<String, String>> =
-    columns.filter { visible == null || it.column.id in visible }.flatMap { it.keys }.toSet().intersect(selected)
+internal fun gridColumns(columns: List<ColumnSelection>, visible: Set<Long>, selected: Set<Pair<String, String>>,
+    unfiledName: String): List<ColumnSelection> = buildList {
+    addAll(columns.filter { it.column.id in visible })
+    val unfiled = selected - columns.flatMap { it.keys }.toSet()
+    if (unfiled.isNotEmpty()) {
+        val column = CalendarColumn(-2, unfiledName, columns.size)
+        add(ColumnSelection(column, unfiled.map { ColumnMember(column.id, it.first, it.second) }))
+    }
+}
+
+internal fun columnCreateTarget(column: ColumnSelection, calendars: List<CalendarRow>): Pair<String, String>? {
+    val members = column.keys
+    return calendars.firstOrNull { it.selected && it.canEdit && it.accountKey to it.id in members }?.let { it.accountKey to it.id }
+}

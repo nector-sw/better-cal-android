@@ -122,7 +122,7 @@ import java.time.*
             if (!personalOnly) {
                 Box {
                     val account = accounts.find { it.key == calendar?.accountKey }
-                    val name = calendar?.let { listOfNotNull(account?.label, it.name).joinToString(" · ") } ?: stringResource(R.string.no_writable)
+                    val name = calendar?.let { listOfNotNull(account?.label, it.name).joinToString(" · ") } ?: stringResource(if (targets.isEmpty()) R.string.no_writable else R.string.choose_calendar)
                     OutlinedButton({ choosing = true }, enabled = original == null && targets.isNotEmpty() && !busy) { Text(name) }
                     DropdownMenu(choosing, { choosing = false }) {
                         accounts.forEach { a ->

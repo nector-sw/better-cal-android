@@ -38,6 +38,8 @@ import org.robolectric.annotation.Config
 class CalendarRepositoryTest {
     private lateinit var db: CalendarDatabase
     private lateinit var auth: AccountAuth
+    private lateinit var service: CalendarService
+    private var reminder: Int? = null
     private lateinit var repo: CalendarRepository
     private val removed = mutableListOf<String>()
     private val forgotten = mutableListOf<String>()
@@ -61,6 +63,9 @@ class CalendarRepositoryTest {
     private var failFull = false
     private var calendarChallenge: String? = null
     private val claimsReceived = mutableListOf<String?>()
+    private var hiddenColumns = emptySet<Long>()
+    private var connected = true
+    private var afterChange: suspend () -> Unit = {}
     private var failGraph = false
     private var remote = listOf(GraphCalendar("one", "Default"), GraphCalendar("two", "Team"))
 
@@ -84,7 +89,7 @@ class CalendarRepositoryTest {
                 check(!failForget)
             }
         }
-        repo = CalendarRepository(db, auth, object : CalendarService by GraphClient() {
+        service = object : CalendarService by GraphClient() {
             override suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant) =
                 addresses.also { require(it.size <= 8 && it.all(::validAddress)) }.map { PersonSchedule(it, listOf(BusyBlock(from, from.plusSeconds(900), "tentative"))) }
             override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean, include: (Event) -> Boolean): List<Event> {
@@ -95,7 +100,7 @@ class CalendarRepositoryTest {
                 if (token == "fresh" && "bare" in rejected) throw GraphFailure(401)
                 if (failFull && window == DateWindow.full(LocalDate.now(clock), clock.zone)) throw IOException()
                 if (calendar.id == failingCalendar) throw IOException()
-                return eventIds.map { Event(calendar.accountKey, calendar.id, it, now.toEpochMilli(), now.plusSeconds(3600).toEpochMilli(), searchText = "test") }.filter(include)
+                return eventIds.map { Event(calendar.accountKey, calendar.id, it, now.toEpochMilli(), now.plusSeconds(3600).toEpochMilli(), searchText = "test", reminder = reminder) }.filter(include)
             }
             override suspend fun me(token: String): GraphUser {
                 requests.add("me/$token")
@@ -107,7 +112,8 @@ class CalendarRepositoryTest {
                 if (failGraph) throw IOException("private response detail")
                 return CalendarListing(remote, "one", DiscoveryReport(ListingCount(remote.size), ListingCount(0), emptyMap()))
             }
-        }, clock)
+        }
+        repo = CalendarRepository(db, auth, service, clock, onCalendarsChanged = { afterChange() }, hiddenColumnIds = { hiddenColumns }, online = { connected })
     }
 
     @After fun close() = db.close()
@@ -139,10 +145,12 @@ class CalendarRepositoryTest {
         repo.columns.create("Team", "Default")
         val columns = repo.columns.columns().first()
         val calendars = repo.calendars(key).first()
+        val stats = repo.cacheStats.first()
+        val states = repo.states.first()
         failGraph = true
         repo.fullSync(clearCache = true)
-        assertEquals(CacheStats(0, 3, null, null, null), repo.cacheStats.first())
-        assertEquals(emptyList<SyncState>(), repo.states.first())
+        assertEquals(stats, repo.cacheStats.first())
+        assertEquals(states, repo.states.first())
         assertEquals(calendars, repo.calendars(key).first())
         assertEquals(columns, repo.columns.columns().first())
         assertEquals(listOf(saved), repo.attendeeContacts(key).first())
@@ -151,6 +159,80 @@ class CalendarRepositoryTest {
         eventIds = listOf("new")
         repo.fullSync(clearCache = true)
         assertEquals(2, repo.cacheStats.first().events)
+    }
+
+    @Test fun manualSyncPreservesFailedCalendarsAndOnlyReconcilesCommittedEvents() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.select(key, "two", true)
+        val previous = db.events().state(key, "two")!!
+        val window = DateWindow.full(LocalDate.now(clock), clock.zone)
+        val snapshots = mutableListOf<Set<Pair<String, String>>>()
+        afterChange = { snapshots += repo.entries(window).first().map { it.event.calendarId to it.event.eventId }.toSet() }
+        failingCalendar = "two"
+        eventIds = listOf("b", "new")
+        now = now.plusSeconds(60)
+        val expected = setOf("one" to "b", "one" to "new", "two" to "a", "two" to "b")
+        for (clear in listOf(false, true)) {
+            snapshots.clear()
+            repo.fullSync(clear)
+            assertEquals(listOf(expected), snapshots)
+            assertEquals(previous.copy(lastError = "io_error"), db.events().state(key, "two"))
+        }
+        windows.clear()
+        connected = false
+        repo.fullSync(true)
+        connected = true
+        db.dao().update(db.dao().account(key)!!.copy(state = AccountState.SIGN_IN_NEEDED))
+        repo.fullSync(true)
+        assertTrue(windows.isEmpty())
+        assertEquals(expected, repo.entries(window).first().map { it.event.calendarId to it.event.eventId }.toSet())
+    }
+
+    @Test fun clearCachePreservesSnoozeWhenTheSameEventReturns() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as at.sw.bettercalendarm365.CalendarApplication
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).setNotificationsEnabled(true)
+        val snoozes = app.getSharedPreferences("reminder_snoozes", android.content.Context.MODE_PRIVATE)
+        val repository = CalendarRepository(app.db, auth, service, clock,
+            onCalendarsChanged = { at.sw.bettercalendarm365.reminders.reconcileReminders(app) })
+        eventIds = listOf("later")
+        now = Instant.now().plusSeconds(180)
+        reminder = 4
+        app.db.dao().insert(Account("lab", "Lab", "", "lab.example", msalId = "fixture", state = AccountState.SIGNED_IN))
+        repository.fullSync()
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        val key = manager.activeNotifications.single().tag
+        at.sw.bettercalendarm365.reminders.reconcileReminders(app, at.sw.bettercalendarm365.reminders.SNOOZE, key)
+        val due = snoozes.getLong(key, 0)
+        assertTrue(due > System.currentTimeMillis())
+        repository.fullSync(clearCache = true)
+        assertEquals(due, snoozes.getLong(key, 0))
+    }
+
+    @Test fun autoAssignmentUsesFirstVisibleColumn() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val second = repo.columns.create("Second", "First")
+        hiddenColumns = setOf(repo.columns.columns().first().first().column.id)
+        repo.select(key, "two", true)
+        assertTrue(key to "two" in repo.columns.columns().first().single { it.column.id == second }.keys)
+    }
+
+    @Test fun viewportFailuresAreLocalAndUnavailablePersonLosesOnlyTheirRows() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.addPerson(key, Contact("desk@lab.example"))
+        val person = repo.calendars(key).first().single { it.isPerson }
+        val future = DateWindow.near(LocalDate.now(clock).plusYears(2), clock.zone)
+        failingCalendar = person.id
+        assertFalse(repo.cacheMonthRange(person, "identity", future, null))
+        assertEquals(AccountState.SIGNED_IN, db.dao().account(key)!!.state)
+        assertFalse(db.events().state(key, person.id)!!.freeBusyUnavailable)
+        unavailable = true
+        assertFalse(repo.cacheMonthRange(person, "identity", future, null))
+        assertTrue(db.events().state(key, person.id)!!.freeBusyUnavailable)
+        assertEquals(setOf("one"), repo.entries(DateWindow.near(LocalDate.now(clock), clock.zone)).first().map { it.event.calendarId }.toSet())
+        assertNull(db.dao().account(key)!!.lastError)
     }
 
     @Test fun unavailablePersonHasNoStaleEventsOrPartialSyncErrorAndCanRecover() = runBlocking {

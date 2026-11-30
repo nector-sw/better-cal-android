@@ -33,6 +33,7 @@ class CalendarRepository(
     private val graph: CalendarService,
     private val clock: Clock = Clock.systemDefaultZone(),
     private val onCalendarsChanged: suspend () -> Unit = {},
+    private val hiddenColumnIds: () -> Set<Long> = { emptySet() },
     private val online: () -> Boolean = { true },
 ) {
     private val dao = db.dao()
@@ -58,7 +59,7 @@ class CalendarRepository(
         db.withTransaction {
             dao.insertCalendars(listOf(row))
             if (columnId != null && columns.exists(columnId)) columns.include(ColumnMember(columnId, key, row.id))
-            else columns.assignIfUnfiled(key, row.id)
+            else columns.assignIfUnfiled(key, row.id, hiddenColumnIds())
         }
         if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) syncCalendar(Session(account), row)
     }
@@ -138,7 +139,7 @@ class CalendarRepository(
             }
             if (row.selected == selected) return@withTransaction false
             dao.select(key, id, selected)
-            if (selected && columnId == null && (!globalPicker || soleDefault != null)) columns.assignIfUnfiled(key, id)
+            if (selected && columnId == null && (!globalPicker || soleDefault != null)) columns.assignIfUnfiled(key, id, hiddenColumnIds())
             db.events().reset(key, id)
             if (!selected) db.events().clear(key, id)
             selected
@@ -152,19 +153,21 @@ class CalendarRepository(
     val cacheStats = db.events().cacheStats()
 
     suspend fun fullSync(clearCache: Boolean = false) {
-        operations.withLock {
-            db.withTransaction {
-                db.events().resetAllWindows()
-                if (clearCache) db.events().clearAllEvents()
-            }
-        }
-        if (clearCache) onCalendarsChanged()
-        sync()
+        if (online()) syncAccounts(forceFull = true, clearCache = clearCache)
     }
 
-    suspend fun sync() {
-        for (candidate in accounts.first()) perform(candidate.key) { account ->
-            if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED) synchronize(account)
+    suspend fun sync() = syncAccounts(forceFull = false, clearCache = false)
+
+    private suspend fun syncAccounts(forceFull: Boolean, clearCache: Boolean) {
+        val candidates = accounts.first()
+        if (candidates.isEmpty()) return
+        try {
+            for (candidate in candidates) perform(candidate.key, notify = !forceFull) { account ->
+                if (account.msalId != null && account.state != AccountState.SIGN_IN_NEEDED)
+                    synchronize(account, forceFull, clearCache)
+            }
+        } finally {
+            if (forceFull) withContext(kotlinx.coroutines.NonCancellable) { onCalendarsChanged() }
         }
     }
 
@@ -236,7 +239,7 @@ class CalendarRepository(
         }
 
     internal suspend fun cacheMonthRange(calendar: CalendarRow, identity: String, window: DateWindow,
-        previous: DateWindow?): Boolean {
+        previous: DateWindow?): Boolean = withContext(Dispatchers.IO) {
         var fetched = false
         perform(calendar.accountKey) { account ->
             if (!online() || account.msalId != identity || account.state == AccountState.SIGN_IN_NEEDED) return@perform
@@ -246,7 +249,17 @@ class CalendarRepository(
             val events = db.events()
             val session = Session(account)
             for (range in missingMonthRanges(window, events.state(key, id), previous)) {
-                val rows = session.read { graph.calendarView(it, target, range) }
+                val rows = try {
+                    session.read { graph.calendarView(it, target, range) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (unavailable: FreeBusyUnavailable) {
+                    markUnavailable(target)
+                    return@perform
+                } catch (failure: Exception) {
+                    if (requiresUi(failure)) throw failure
+                    return@perform
+                }
                 db.withTransaction {
                     if (dao.isSelected(key, id)) {
                         events.deleteRange(key, id, range.first.toString(), range.until.toString(), range.start.toEpochMilli(), range.end.toEpochMilli())
@@ -256,7 +269,7 @@ class CalendarRepository(
             }
             fetched = true
         }
-        return fetched
+        fetched
     }
 
     suspend fun loadEvent(calendar: CalendarRow, id: String): Event = eventOperation(calendar) { session, target ->
@@ -386,7 +399,7 @@ class CalendarRepository(
 
     suspend fun refresh(key: String) = perform(key) { synchronize(it) }
 
-    private suspend fun synchronize(account: Account) = withContext(Dispatchers.IO) {
+    private suspend fun synchronize(account: Account, forceFull: Boolean = false, clearCache: Boolean = false) = withContext(Dispatchers.IO) {
         val session = Session(account)
         val (me, listing) = session.read { graph.me(it) to graph.calendars(it) }
         val selected = db.withTransaction {
@@ -413,7 +426,7 @@ class CalendarRepository(
                 dao.insertCalendars(retained.filter { !it.isPerson && it.isDefault != (it.id == listing.defaultId) }
                     .map { it.copy(isDefault = it.id == listing.defaultId) })
             }
-            for (row in rows) if (row.selected && row.id !in previous) columns.assignIfUnfiled(account.key, row.id)
+            for (row in rows) if (row.selected && row.id !in previous) columns.assignIfUnfiled(account.key, row.id, hiddenColumnIds())
             val merged = rows + retained
             val shared = merged.count { !it.isPerson && it.hasExternalOwner }
             dao.update(requireNotNull(dao.account(account.key)).copy(expiresAt = session.expiresAt, pendingClaims = null,
@@ -422,16 +435,17 @@ class CalendarRepository(
                 state = AccountState.SIGNED_IN, lastError = null))
             merged.filter { it.selected }
         }
-        for (calendar in selected) syncCalendar(session, calendar)
+        for (calendar in selected) syncCalendar(session, calendar, forceFull = forceFull, clearCache = clearCache)
     }
 
-    private suspend fun syncCalendar(session: Session, calendar: CalendarRow, nearOnly: Boolean = false) {
+    private suspend fun syncCalendar(session: Session, calendar: CalendarRow, nearOnly: Boolean = false,
+        forceFull: Boolean = false, clearCache: Boolean = false) {
         val events = db.events()
         val key = calendar.accountKey
         val id = calendar.id
         val old = events.state(key, id) ?: SyncState(key, id)
         val now = clock.millis()
-        val full = !nearOnly && (old.lastFullSyncAt?.let { now - it !in 0 until Duration.ofDays(1).toMillis() } ?: true)
+        val full = forceFull || !nearOnly && (old.lastFullSyncAt?.let { now - it !in 0 until Duration.ofDays(1).toMillis() } ?: true)
         val today = LocalDate.now(clock)
         val near = DateWindow.near(today, clock.zone)
         var w = if (full) DateWindow.full(today, clock.zone) else near
@@ -441,7 +455,7 @@ class CalendarRepository(
             val rows = try {
                 fetch()
             } catch (failure: Exception) {
-                if (!full || failure is CancellationException || failure is FreeBusyUnavailable) throw failure
+                if (forceFull || !full || failure is CancellationException || failure is FreeBusyUnavailable) throw failure
                 fullFailure = failure
                 w = near
                 fetch()
@@ -449,30 +463,35 @@ class CalendarRepository(
             val fullSuccess = full && fullFailure == null
             db.withTransaction {
                 if (calendar.selected && !dao.isSelected(key, id)) return@withTransaction
-                events.deleteRange(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
+                if (clearCache) events.clear(key, id)
+                else events.deleteRange(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
                 events.put(rows)
-                if (fullSuccess) events.trim(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
+                if (fullSuccess && !clearCache) events.trim(key, id, w.first.toString(), w.until.toString(), w.start.toEpochMilli(), w.end.toEpochMilli())
                 events.save(old.copy(windowStart = if (fullSuccess || old.lastFullSyncAt == null) w.first.toString() else old.windowStart,
                     windowEnd = if (fullSuccess || old.lastFullSyncAt == null) w.until.toString() else old.windowEnd,
                     lastSyncAt = now, lastFullSyncAt = if (fullSuccess) now else old.lastFullSyncAt,
                     freeBusyUnavailable = false, lastError = fullFailure?.let(::errorCode)))
             }
         } catch (unavailable: FreeBusyUnavailable) {
-            db.withTransaction {
-                if (calendar.selected && !dao.isSelected(key, id)) return@withTransaction
-                events.clear(key, id)
-                events.save(SyncState(key, id, lastSyncAt = now, freeBusyUnavailable = true))
-            }
+            markUnavailable(calendar)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
             db.withTransaction {
-                if (!calendar.selected || dao.isSelected(key, id)) events.save(old.copy(lastError = errorCode(failure), freeBusyUnavailable = false))
+                if (!calendar.selected || dao.isSelected(key, id)) events.save(old.copy(lastError = errorCode(failure)))
             }
             fullFailure?.takeIf(::requiresUi)?.let { throw it }
             if (requiresUi(failure)) throw failure
         }
         fullFailure?.takeIf(::requiresUi)?.let { throw it }
+    }
+
+    private suspend fun markUnavailable(calendar: CalendarRow) = db.withTransaction {
+        val key = calendar.accountKey
+        val id = calendar.id
+        if (calendar.selected && !dao.isSelected(key, id)) return@withTransaction
+        db.events().clear(key, id)
+        db.events().save(SyncState(key, id, lastSyncAt = clock.millis(), freeBusyUnavailable = true))
     }
 
     data class Extension(val entries: List<Entry>, val complete: Boolean)
@@ -534,7 +553,7 @@ class CalendarRepository(
         }
     }
 
-    private suspend fun perform(key: String, action: suspend (Account) -> Unit) {
+    private suspend fun perform(key: String, notify: Boolean = true, action: suspend (Account) -> Unit) {
         operations.withLock {
             val account = dao.account(key) ?: return
             try {
@@ -556,7 +575,7 @@ class CalendarRepository(
                     }))
             }
         }
-        onCalendarsChanged()
+        if (notify) onCalendarsChanged()
     }
 
     private fun requiresUi(failure: Exception) = failure is ClaimsRequired || failure is MsalUiRequiredException || failure is SignInNeeded ||

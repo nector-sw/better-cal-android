@@ -58,7 +58,7 @@ class PeopleInteractionTest {
         }
     }
 
-    @Test fun chipsScopeAgendaButSearchIncludesUnassignedCalendars() = runBlocking {
+    @Test fun agendaKeepsUnfiledCalendarsAndSearchOpensHiddenCalendars() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build().useDatabase { db ->
             val repo = CalendarRepository(db, app.auth, GraphClient())
@@ -77,21 +77,21 @@ class PeopleInteractionTest {
             compose.waitUntilExactlyOneExists(hasText("Studio + Planning"), 5000)
             compose.onNodeWithText("Meeting one").assertIsDisplayed()
             compose.onNodeWithText("Meeting two").assertIsDisplayed()
-            compose.onNodeWithText("Meeting three").assertDoesNotExist()
+            compose.onNodeWithText("Meeting three").assertIsDisplayed()
             compose.onNodeWithText("Studio + Planning").performClick()
             compose.onNodeWithText("Studio").assertIsOn().performClick()
             compose.onNodeWithText("Studio").assertIsOff()
             compose.onNode(isPopup()).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
-            compose.onNodeWithText("Meeting three").assertDoesNotExist()
+            compose.onNodeWithText("Meeting three").assertIsDisplayed()
             compose.onNodeWithText("Meeting one").assertDoesNotExist()
             compose.onNodeWithText("Meeting two").assertIsDisplayed()
             compose.onNodeWithContentDescription("Search").performClick()
-            compose.onNode(hasSetTextAction()).performTextInput("three")
-            compose.waitUntilExactlyOneExists(hasText("Meeting three"), 5000)
+            compose.onNode(hasSetTextAction()).performTextInput("one")
+            compose.waitUntilExactlyOneExists(hasText("Meeting one"), 5000)
             compose.onNodeWithText("Show in calendar").performClick()
-            compose.waitUntilExactlyOneExists(hasText("Meeting three"), 5000)
+            compose.waitUntilExactlyOneExists(hasText("Meeting one"), 5000)
             compose.onNodeWithText("Day").assertIsDisplayed()
-            compose.onNodeWithText("Meeting three").assertIsDisplayed()
+            compose.onNodeWithText("Meeting one").assertIsDisplayed()
             // The search target receives a temporary day column, without changing the persisted layout.
             assertEquals(2, db.columns().columns().first().size)
         }

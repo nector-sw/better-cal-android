@@ -82,6 +82,11 @@ class MonthGridTest {
         assertEquals(Color(0xff8c55d6), named["a" to "3"])
     }
 
+    @Test fun barTextContrastsWithLightAndDarkCalendarColors() {
+        for ((color, ink) in listOf(Color.Yellow to Color.Black, Color.Blue to Color.White,
+            Color.White to Color.Black, Color.Black to Color.White)) assertEquals(ink, barTextColor(color))
+    }
+
     @Test fun onlyMissingBandsAreRequested() {
         val base = MonthFixture.first
         fun range(from: Int, until: Int) = DateWindow(base.plusWeeks(from.toLong()), base.plusWeeks(until.toLong()), ZoneOffset.UTC)

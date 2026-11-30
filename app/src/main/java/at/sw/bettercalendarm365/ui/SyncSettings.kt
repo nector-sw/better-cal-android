@@ -29,14 +29,14 @@ import java.time.*
     val states by repository.states.collectAsStateWithLifecycle(emptyList())
     var interval by remember { mutableIntStateOf(CalendarWorker.interval(context)) }
     SyncSettingsContent(interval, stats, actions.busy, accounts.any { it.lastError != null } || states.any { it.lastError != null },
-        onInterval = {
+        online = connected(), onInterval = {
             CalendarWorker.setInterval(context, it)
             interval = it
         }, onSync = { clear -> actions.run { repository.fullSync(clearCache = clear) } })
 }
 
 @Composable internal fun SyncSettingsContent(interval: Int, stats: CacheStats?, busy: Boolean, hasError: Boolean,
-    onInterval: (Int) -> Unit, onSync: (clearCache: Boolean) -> Unit, zone: ZoneId = ZoneId.systemDefault()) {
+    onInterval: (Int) -> Unit, onSync: (clearCache: Boolean) -> Unit, zone: ZoneId = ZoneId.systemDefault(), online: Boolean = true) {
     val locale = LocalConfiguration.current.locales[0]
     var confirm by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -49,8 +49,8 @@ import java.time.*
                 })
             }
         }
-        OutlinedButton({ onSync(false) }, enabled = !busy) { Text(stringResource(R.string.sync_full_now)) }
-        TextButton({ confirm = true }, enabled = !busy) { Text(stringResource(R.string.sync_clear)) }
+        OutlinedButton({ onSync(false) }, enabled = online && !busy) { Text(stringResource(R.string.sync_full_now)) }
+        TextButton({ confirm = true }, enabled = online && !busy) { Text(stringResource(R.string.sync_clear)) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (hasError) Text(stringResource(R.string.partial_sync), color = MaterialTheme.colorScheme.error)
         HorizontalDivider()
@@ -71,5 +71,5 @@ import java.time.*
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.sync_clear)) },
         text = { Text(stringResource(R.string.sync_clear_question)) },
         dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } },
-        confirmButton = { TextButton({ confirm = false; onSync(true) }, enabled = !busy) { Text(stringResource(R.string.sync_clear)) } })
+        confirmButton = { TextButton({ confirm = false; onSync(true) }, enabled = online && !busy) { Text(stringResource(R.string.sync_clear)) } })
 }

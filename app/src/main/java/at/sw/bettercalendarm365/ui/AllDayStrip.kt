@@ -11,7 +11,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,15 +47,17 @@ internal fun slotTimeLabel(entry: Entry, day: LocalDate, zone: ZoneId, until: St
                 var next = 0
                 for (bar in lanes.getValue(lane)) {
                     if (bar.from > next) Spacer(Modifier.weight((bar.from - next).toFloat()))
+                    val background = tint(bar.entry)
+                    val ink = barTextColor(background)
                     Row(Modifier.weight((bar.to - bar.from + 1).toFloat()).padding(1.dp)
-                        .clip(RoundedCornerShape(4.dp)).background(tint(bar.entry))
+                        .clip(RoundedCornerShape(4.dp)).background(background)
                         .clickable { open(bar.entry) }.padding(horizontal = 3.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         val style = MaterialTheme.typography.labelSmall
-                        if (bar.before) Text("‹", color = Color.White, style = style)
-                        Text(title(bar.entry.event), Modifier.weight(1f), color = Color.White, style = style,
+                        if (bar.before) Text("‹", color = ink, style = style)
+                        Text(title(bar.entry.event), Modifier.weight(1f), color = ink, style = style,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (bar.after) Text("›", color = Color.White, style = style)
+                        if (bar.after) Text("›", color = ink, style = style)
                     }
                     next = bar.to + 1
                 }

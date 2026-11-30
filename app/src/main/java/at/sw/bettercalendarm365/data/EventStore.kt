@@ -117,8 +117,6 @@ interface EventDao {
     @Query("""SELECT (SELECT COUNT(*) FROM events) AS events, (SELECT COUNT(*) FROM calendars) AS calendars,
         MIN(windowStart) AS windowStart, MAX(windowEnd) AS windowEnd, MAX(lastFullSyncAt) AS lastFullSyncAt FROM sync_state""")
     fun cacheStats(): Flow<CacheStats>
-    @Query("DELETE FROM sync_state") suspend fun resetAllWindows()
-    @Query("DELETE FROM events") suspend fun clearAllEvents()
 
     @Query("SELECT calendarId FROM events WHERE accountId=:account GROUP BY calendarId HAVING MIN(isFreeBusy)=1")
     fun freeBusyCalendars(account: String): Flow<List<String>>

@@ -13,6 +13,7 @@ import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 import java.time.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @Composable internal fun connected(): Boolean {
@@ -29,10 +30,17 @@ import kotlinx.coroutines.launch
     return value
 }
 
+@Composable internal fun calendarRows(view: CalendarView, day: Long, continuousMonth: Boolean,
+    entries: Flow<List<Entry>>): List<Entry>? =
+    key(view, day.takeUnless { view == CalendarView.Month && continuousMonth }) {
+        entries.collectAsStateWithLifecycle(initialValue = null).value
+    }
+
 private data class Destination(
     val view: CalendarView,
     val day: Long? = null,
     val search: Boolean = false,
+    val monthNavigation: Boolean = false,
     val searchCalendar: Pair<String, String>? = null,
     @Transient val extendedHit: Entry? = null,
 ) : java.io.Serializable
@@ -63,9 +71,9 @@ private data class Destination(
         else push(current.copy(search = true, extendedHit = null))
     }
     var monthJump by rememberSaveable { mutableIntStateOf(0) }
-    fun setDay(date: LocalDate) {
+    fun setDay(date: LocalDate, monthNavigation: Boolean = false) {
         if (view == CalendarView.Month) monthJump++
-        stack = ArrayList(stack.dropLast(1) + current.copy(day = date.toEpochDay().takeUnless { date == today }))
+        stack = ArrayList(stack.dropLast(1) + current.copy(day = date.toEpochDay().takeUnless { date == today }, monthNavigation = monthNavigation))
     }
     val anchor = LocalDate.ofEpochDay(day)
     var limit by rememberSaveable(day) { mutableIntStateOf(30) }
@@ -88,15 +96,12 @@ private data class Destination(
         CalendarView.Month -> if (continuousMonth) monthRange.second.plusWeeks(6) else first.plusDays(42)
     }
     val window = DateWindow(first, until, now.zone)
-    val rows = key(day, view) {
-        remember(window) { repository.entries(window) }.collectAsStateWithLifecycle(initialValue = null).value
-    }
+    val rows = calendarRows(view, day, continuousMonth, remember(repository, window) { repository.entries(window) })
     val states by repository.states.collectAsStateWithLifecycle(emptyList())
     val online = connected()
     var detail by rememberSaveable { mutableStateOf<Entry?>(null) }
     val allCalendars by repository.allCalendars.collectAsStateWithLifecycle(emptyList())
     val calendars = allCalendars.filter { it.selected }
-    val writable by repository.writableCalendars.collectAsStateWithLifecycle(emptyList())
     val selected = calendars.map { it.accountKey to it.id }.toSet()
     val storedColumns by remember(repository) { repository.columns.columns() }.collectAsStateWithLifecycle(emptyList())
     val defaultName = stringResource(R.string.first_column)
@@ -116,15 +121,21 @@ private data class Destination(
         listOf(ColumnSelection(CalendarColumn(id, defaultName, 0), selected.map { ColumnMember(id, it.first, it.second) }))
     }
     val allIds = listedColumns.map { it.column.id }.toSet()
-    val visibleIds = settings.visibleIds?.intersect(allIds) ?: allIds
+    LaunchedEffect(storedColumns) {
+        if (storedColumns.isNotEmpty()) settings.migrateVisibleColumns(allIds)
+    }
+    val visibleIds = visibleColumnIds(allIds, settings.hiddenIds)
     fun toggleColumn(id: Long) {
         val next = if (id in visibleIds) visibleIds - id else visibleIds + id
-        settings.showColumns(next.takeUnless { it == allIds })
+        settings.hideColumns(if (next.isEmpty()) emptySet() else allIds - next)
     }
-    val weekColumns: List<ColumnSelection> = listedColumns.filter { it.column.id in visibleIds }
-    val visibleKeys = visibleCalendarKeys(listedColumns, visibleIds, selected)
-    if (view == CalendarView.Month && visible && !current.search && online) {
-        CacheMonthRange(repository, window, calendars.filter { it.accountKey to it.id in visibleKeys }, accounts, states)
+    val weekColumns = gridColumns(listedColumns, visibleIds, selected, stringResource(R.string.unfiled))
+    val visibleKeys = weekColumns.flatMap { it.keys }.toSet().intersect(selected)
+    var refreshRequest by remember { mutableIntStateOf(0) }
+    fun refreshViewport() { refreshRequest++; refresh() }
+    if (view != CalendarView.Agenda && visible && !current.search && online) {
+        val keys = visibleKeys + listOfNotNull(current.searchCalendar)
+        CacheMonthRange(repository, window, calendars.filter { it.accountKey to it.id in keys }, accounts, states, refreshRequest)
     }
     val scopedRows = rows?.filter { it.event.accountId to it.event.calendarId in visibleKeys }
     val signedOut = accounts.filter { it.msalId == null && it.state == AccountState.SIGN_IN_NEEDED }.map { it.key }.toSet()
@@ -156,6 +167,7 @@ private data class Destination(
     if (!visible || current.search) return
     var creating by rememberSaveable { mutableStateOf<LocalDateTime?>(null) }
     var createTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    var fromColumn by rememberSaveable { mutableStateOf(false) }
     var allDay by rememberSaveable { mutableStateOf(false) }
     var menuDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     menuDay?.let { date ->
@@ -168,11 +180,17 @@ private data class Destination(
     fun closeEditor() {
         creating = null
         createTarget = null
+        fromColumn = false
         allDay = false
     }
     fun createDay(date: LocalDate) { creating = date.atTime(minOf(now.hour + 1, 23), 0) }
+    fun createInColumn(time: LocalDateTime, column: ColumnSelection) {
+        fromColumn = true
+        createTarget = columnCreateTarget(column, calendars)
+        creating = time
+    }
     if (creating != null) {
-        EditorRoute(repository, creating!!, null, online, ::closeEditor, ::closeEditor, preferredCalendar = createTarget, initialAllDay = allDay)
+        EditorRoute(repository, creating!!, null, online, ::closeEditor, ::closeEditor, preferredCalendar = createTarget, fromColumn = fromColumn, initialAllDay = allDay)
         return
     }
     var editingColumn by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -201,19 +219,27 @@ private data class Destination(
         else if (rows != null) LaunchedEffect(Unit) { detail = null }
     } else {
         fun move(direction: Long) {
-            setDay(when (view) {
+            val target = when (view) {
                 CalendarView.Week -> anchor.plusWeeks(direction)
                 CalendarView.Month -> if (continuousMonth) titleMonth.plusMonths(direction).atDay(1) else anchor.plusMonths(direction)
                 else -> anchor.plusDays(direction)
-            })
+            }
+            val monthNavigation = view == CalendarView.Month && continuousMonth
+            if (monthNavigation) titleMonth = YearMonth.from(target)
+            setDay(target, monthNavigation)
         }
         val sync = states.mapNotNull { it.lastSyncAt }.maxOrNull()?.let {
             val local = Instant.ofEpochMilli(it).atZone(now.zone)
             if (local.toLocalDate() == today) stringResource(R.string.sync_today, local.format(hourFormat))
             else dateLabel(local.toLocalDate(), locale) + " " + local.format(hourFormat)
         }
+        val actionDate = when {
+            view != CalendarView.Month || !continuousMonth -> anchor
+            today in monthRange.first..<monthRange.second -> today
+            else -> titleMonth.atDay(1).coerceIn(monthRange.first, monthRange.second.minusDays(1))
+        }
         fun switch(next: CalendarView) {
-            if (next != view) push(Destination(next, if (next == CalendarView.Agenda) null else current.day))
+            if (next != view) push(Destination(next, if (next == CalendarView.Agenda) null else actionDate.toEpochDay().takeUnless { actionDate == today }))
             else if (next == CalendarView.Agenda) setDay(today)
         }
         fun addColumn() {
@@ -221,16 +247,15 @@ private data class Destination(
             val name = generateSequence(2) { it + 1 }.map { resources.getString(R.string.numbered_column, it) }.first { it !in names }
             scope.launch {
                 val id = repository.columns.create(name, defaultName, soleDefault?.id)
-                settings.visibleIds?.let { settings.showColumns(visibleIds + id) }
                 editingColumn = id
             }
         }
         fun editColumn(id: Long) { editingColumn = if (columns.any { it.column.id == id }) id else 0L }
-        CalendarFrame(view, anchor, now, busy, refresh, { move(it) }, { setDay(today) }, ::openSearch,
+        CalendarFrame(view, anchor, now, busy, ::refreshViewport, { move(it) }, { setDay(today) }, ::openSearch,
             jump = ::setDay, titleMonth = titleMonth.takeIf { continuousMonth }, holdDay = { menuDay = it }, mode = settings.mode,
             drawer = { close ->
                 AppDrawer(view, sync, online, states.any { it.lastError != null } || accounts.any { it.lastError != null },
-                    { close(refresh) }, { close { switch(it) } }, accounts, allCalendars,
+                    { close(::refreshViewport) }, { close { switch(it) } }, accounts, allCalendars,
                     { row, value -> if (selectCalendar != null) selectCalendar(row, value) else scope.launch { repository.select(row.accountKey, row.id, value) } },
                     listedColumns, visibleIds, { toggleColumn(it) }, { close { addColumn() } }, { close(columnsPage) },
                     listOf(R.string.people_section to peoplePage, R.string.free_busy to freeBusy, R.string.reminders to remindersPage,
@@ -239,13 +264,14 @@ private data class Destination(
             },
             columnBar = { ColumnBar(listedColumns, allCalendars, visibleIds, { toggleColumn(it) }, { editingColumn = 0L }, columnsPage, { addColumn() }) },
             dock = { ColumnDock(listedColumns, allCalendars, visibleIds, { toggleColumn(it) }, { editColumn(it) }, columnsPage, { addColumn() }) },
-            create = { creating = anchor.atTime(now.hour, if (now.minute < 30) 0 else 30).plusMinutes(30) }) {
+            create = { creating = actionDate.atTime(now.hour, if (now.minute < 30) 0 else 30).plusMinutes(30) }) {
             contentState.SaveableStateProvider(view.name) {
                 when (view) {
                     CalendarView.Agenda -> if (scopedRows != null) key(day) { AgendaView(scopedRows, window, { detail = it },
                         if (until < full.until) ({ limit += 30 }) else null, ::createDay, now = now) }
                     CalendarView.Month -> MonthView(scopedRows.orEmpty(), anchor, now, createDay = { menuDay = it },
                         open = { detail = it }, continuous = continuousMonth, jumpTo = anchor, jumpRequest = monthJump,
+                        navigationMonth = YearMonth.from(anchor).takeIf { current.monthNavigation },
                         onVisibleMonth = { titleMonth = it }, onVisibleRange = { from, end -> monthRange = from to end }) { push(Destination(CalendarView.Day, it.toEpochDay())) }
                     else -> {
                         if (extra != null && selected.any { (account, calendar) ->
@@ -253,18 +279,10 @@ private data class Destination(
                         }) Section(stringResource(R.string.day_not_cached))
                         if (view == CalendarView.Day && dayColumns.isNotEmpty() && (columns.isNotEmpty() || dayColumns.any { it.column.id == -1L }))
                             ColumnDayGrid(dayColumns, entries, first, now, focusCalendar = current.searchCalendar, edit = { editColumn(it) },
-                                create = { time, column ->
-                                    val keys = column.keys
-                                    createTarget = writable.firstOrNull { it.accountKey to it.id in keys }?.let { it.accountKey to it.id }
-                                    creating = time
-                                }) { detail = it }
+                                create = ::createInColumn) { detail = it }
                         else if (view == CalendarView.Week && weekColumns.size >= 2)
                             WeekColumnGrid(weekColumns, entries, first, now = now, open = { detail = it },
-                                create = { time, column ->
-                                    val keys = column.keys
-                                    createTarget = writable.firstOrNull { it.accountKey to it.id in keys }?.let { it.accountKey to it.id }
-                                    creating = time
-                                }, createDay = { menuDay = it }, edit = { editColumn(it) })
+                                create = ::createInColumn, createDay = { menuDay = it }, edit = { editColumn(it) })
                         else TimeGrid(entries.filter { it.event.accountId to it.event.calendarId in visibleKeys }, first,
                             if (view == CalendarView.Day) 1 else 7, now, { detail = it }, { creating = it }, { menuDay = it })
                     }

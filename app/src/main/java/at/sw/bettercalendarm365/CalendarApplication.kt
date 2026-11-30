@@ -1,5 +1,6 @@
 package at.sw.bettercalendarm365
 
+import at.sw.bettercalendarm365.ui.hiddenColumnIds
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -39,6 +40,7 @@ open class CalendarApplication : Application() {
                     // Room already contains the confirmed Graph mutation. The next sync retries the surfaces.
                     android.util.Log.w("Calendar", "Could not refresh reminders or widget")
                 }
-            }, online = { getSystemService(ConnectivityManager::class.java).calendarOnline() })
+            }, hiddenColumnIds = { getSharedPreferences("ui_settings", MODE_PRIVATE).hiddenColumnIds() },
+            online = { getSystemService(ConnectivityManager::class.java).calendarOnline() })
     }
 }

@@ -25,6 +25,12 @@ class DetailSettingsInteractionTest {
         compose.onNodeWithText(body).assertDoesNotExist()
     }
 
+    @Test fun offlineDisablesBothManualSyncActions() {
+        compose.setContent { SyncSettingsContent(30, null, false, false, {}, {}, online = false) }
+        compose.onNodeWithText("Cache leeren").assertIsNotEnabled()
+        compose.onNodeWithText("Jetzt vollständig synchronisieren").assertIsNotEnabled()
+    }
+
     @Test fun onlyConfirmedClearResetsTheCache() {
         val actions = mutableListOf<Boolean>()
         compose.setContent { SyncSettingsContent(30, null, false, false, {}, { actions.add(it) }) }

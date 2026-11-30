@@ -99,4 +99,6 @@
   <string name="new_all_day">New all-day event</string>
   <string name="open_day">Open day</string>
   <string name="drawer_brand">BetterCalendar</string>
+    <string name="unfiled">Unfiled</string>
+    <string name="choose_calendar">Choose calendar</string>
 </resources>

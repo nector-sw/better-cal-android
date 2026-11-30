@@ -2,6 +2,7 @@ package at.sw.bettercalendarm365.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import at.sw.bettercalendarm365.data.CalendarRepository
@@ -54,3 +55,5 @@ private val LocalCalendarColors = compositionLocalOf<Map<Pair<String, String>, C
 
 @Composable internal fun tint(row: CalendarRow) = tint(row.color, row.accountKey to row.id)
 @Composable internal fun tint(row: Entry) = tint(row.color, row.event.accountId to row.event.calendarId)
+
+internal fun barTextColor(background: Color) = if (background.luminance() > .179f) Color.Black else Color.White

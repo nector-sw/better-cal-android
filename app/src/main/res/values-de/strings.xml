@@ -99,4 +99,6 @@
   <string name="new_all_day">Neuer ganztägiger Termin</string>
   <string name="open_day">Tag öffnen</string>
   <string name="drawer_brand">BetterCalendar</string>
+    <string name="unfiled">Nicht zugeordnet</string>
+    <string name="choose_calendar">Kalender auswählen</string>
 </resources>

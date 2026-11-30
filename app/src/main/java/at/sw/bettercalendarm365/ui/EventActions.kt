@@ -93,19 +93,20 @@ internal fun replyLabel(reply: Reply) = when (reply) {
 }
 
 @Composable internal fun EditorRoute(repository: CalendarRepository, start: LocalDateTime, original: Event?, online: Boolean,
-    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null, preferredCalendar: Pair<String, String>? = null, initialAllDay: Boolean = false) {
+    back: () -> Unit, saved: () -> Unit, occurrenceDay: LocalDate? = null, preferredCalendar: Pair<String, String>? = null, initialAllDay: Boolean = false,
+    fromColumn: Boolean = false) {
     val accounts by repository.accounts.collectAsStateWithLifecycle(emptyList())
     val targets by repository.writableCalendars.collectAsStateWithLifecycle(emptyList())
     val state = writeState()
     val prefs = state.prefs
     var chosen by rememberSaveable { mutableStateOf<Pair<String?, String?>>(original?.let { it.accountId to it.calendarId } ?: preferredCalendar ?:
-        (prefs.getString("account", null) to prefs.getString("calendar", null))) }
+        (if (fromColumn) null to null else prefs.getString("account", null) to prefs.getString("calendar", null))) }
     var recovered by rememberSaveable { mutableStateOf<Event?>(null) }
     var remaining by rememberSaveable { mutableStateOf<EventDraft?>(null) }
     val baseline = recovered ?: original
     val context = LocalContext.current
     val calendar = targets.firstOrNull { it.accountKey == chosen.first && it.id == chosen.second }
-        ?: if (baseline == null) targets.firstOrNull { it.accountKey == chosen.first && it.isDefault }
+        ?: if (baseline == null && !fromColumn) targets.firstOrNull { it.accountKey == chosen.first && it.isDefault }
             ?: accounts.firstNotNullOfOrNull { account -> targets.firstOrNull { it.accountKey == account.key && it.isDefault } }
             ?: targets.firstOrNull() else null
     val contacts = key(calendar?.accountKey) {

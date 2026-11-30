@@ -27,6 +27,7 @@ class MonthCacheTest {
         val account = Account("lab", "Lab", "", "lab.example", state = AccountState.SIGNED_IN, msalId = "fixture")
         val state = SyncState("lab", "team", "2025-11-30", "2027-12-01")
         val requests = mutableListOf<DateWindow>()
+        val caller = Thread.currentThread()
         var fail = false
         val auth = object : AccountAuth by app.auth {
             override suspend fun silent(account: Account, forceRefresh: Boolean) = Access("fixture", 100)
@@ -34,6 +35,7 @@ class MonthCacheTest {
         val graph = object : CalendarService by GraphClient() {
             override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
                 allowSchedule: Boolean, include: (Event) -> Boolean): List<Event> {
+                assertNotSame(caller, Thread.currentThread())
                 requests += window
                 if (fail) throw IOException()
                 val start = window.start.toEpochMilli()

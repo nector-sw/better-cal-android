@@ -194,6 +194,27 @@ class EditorInteractionTest {
         compose.onNodeWithText("07:30").assertExists()
     }
 
+    @Test fun weekColumnWithoutSelectedWritableMemberRequiresChoice() {
+        home()
+        runBlocking {
+            db.dao().insertCalendars(listOf(cal.copy(id = "room", name = "Room", selected = false)))
+            db.columns().save(0, "First", setOf("a" to "c"), "Column")
+            db.columns().save(null, "Second", setOf("a" to "room"), "Column")
+        }
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithText("Week").performScrollTo().performClick()
+        val first = weekStart(LocalDate.now(), java.util.Locale.US)
+        val slots = hasTestTag("slots-$first")
+        compose.waitUntilNodeCount(slots, 2, 5000)
+        compose.onAllNodes(slots)[1].performTouchInput { longClick(androidx.compose.ui.geometry.Offset(centerX, 40f)) }
+        compose.waitUntilExactlyOneExists(hasText("Choose calendar"), 5000)
+        compose.onNodeWithText("Subject").performTextInput("Planning")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Choose calendar").performClick()
+        compose.onNodeWithText("Project").performClick()
+        compose.onNodeWithText("Save").assertIsEnabled()
+    }
+
     @Test fun editorUsesAttendeesAndAppliesSuggestedTimeToDraft() {
         val day = LocalDate.now().plusDays(1)
         val start = day.atTime(15, 0)

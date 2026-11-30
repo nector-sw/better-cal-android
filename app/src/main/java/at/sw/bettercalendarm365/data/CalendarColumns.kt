@@ -48,8 +48,8 @@ abstract class ColumnDao {
     @Query("""INSERT INTO column_calendars(columnId, accountKey, calendarId)
         SELECT id, :account, :calendar FROM calendar_columns
         WHERE NOT EXISTS (SELECT 1 FROM column_calendars WHERE accountKey=:account AND calendarId=:calendar)
-        ORDER BY position, id LIMIT 1""")
-    abstract suspend fun assignIfUnfiled(account: String, calendar: String)
+        ORDER BY CASE WHEN id IN (:hidden) THEN 1 ELSE 0 END, position, id LIMIT 1""")
+    abstract suspend fun assignIfUnfiled(account: String, calendar: String, hidden: Set<Long>)
     @Query("DELETE FROM column_calendars WHERE accountKey=:account AND calendarId=:calendar")
     abstract suspend fun forgetCalendar(account: String, calendar: String)
     @Query("""DELETE FROM column_calendars WHERE columnId=:id AND EXISTS

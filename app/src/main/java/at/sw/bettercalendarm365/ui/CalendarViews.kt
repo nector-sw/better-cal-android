@@ -1,6 +1,9 @@
 package at.sw.bettercalendarm365.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +73,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
 }
 
 @Composable internal fun AgendaView(rows: List<Entry>, window: DateWindow, open: (Entry) -> Unit,
-    more: (() -> Unit)? = null) {
+    more: (() -> Unit)? = null, createDay: ((LocalDate) -> Unit)? = null) {
     val locale = LocalConfiguration.current.locales[0]
     val days = remember(rows, window) {
         val result = sortedMapOf<LocalDate, MutableList<Entry>>()
@@ -95,7 +98,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
     }
     LazyColumn(Modifier.fillMaxSize(), state = state) {
         days.forEach { (day, dayRows) ->
-            item { Section(dateLabel(day, locale, FormatStyle.FULL)) }
+            item { Section(dateLabel(day, locale, FormatStyle.FULL), Modifier.dayHold(day, createDay)) }
             items(dayRows) { EventRow(it, window.zone, open) }
         }
         if (days.isEmpty()) item { Section(stringResource(R.string.empty_agenda)) }
@@ -103,14 +106,17 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
     }
 }
 
-@Composable internal fun Section(text: String) {
-    Text(text, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
+private fun Modifier.dayHold(day: LocalDate, create: ((LocalDate) -> Unit)?): Modifier =
+    if (create == null) this else pointerInput(day, create) { detectTapGestures(onLongPress = { create(day) }) }
+
+@Composable internal fun Section(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
         .padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable internal fun TimeGrid(rows: List<Entry>, first: LocalDate, count: Int, now: ZonedDateTime,
-    open: (Entry) -> Unit) {
+    open: (Entry) -> Unit, create: ((LocalDateTime) -> Unit)? = null, createDay: ((LocalDate) -> Unit)? = null) {
     val days = List(count) { first.plusDays(it.toLong()) }
     val zone = now.zone
     val locale = LocalConfiguration.current.locales[0]
@@ -121,7 +127,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
     val scroll = rememberScrollState(with(LocalDensity.current) { (hour * 7).roundToPx() })
     Row(Modifier.fillMaxWidth()) {
         Spacer(Modifier.width(gutter))
-        for (day in days) Text(day.format(fmt), Modifier.weight(1f).padding(vertical = 6.dp),
+        for (day in days) Text(day.format(fmt), Modifier.weight(1f).dayHold(day, createDay).padding(vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall,
             color = if (day == now.toLocalDate()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
@@ -140,6 +146,12 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
         }
         for (day in days) BoxWithConstraints(Modifier.weight(1f).height(hour * 24)) {
             val width = maxWidth
+            if (create != null) Spacer(Modifier.fillMaxSize().testTag("slots-$day").pointerInput(day, create) {
+                detectTapGestures(onLongPress = { point ->
+                    val slot = (point.y / hour.toPx() * 2).toInt().coerceIn(0, 47)
+                    create(day.atStartOfDay().plusMinutes(slot * 30L))
+                })
+            })
             Spacer(Modifier.width(1.dp).fillMaxHeight().background(line))
             repeat(24) { HorizontalDivider(Modifier.offset(y = hour * it), color = line) }
             for (slot in slots(rows, day, zone)) {
@@ -166,7 +178,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
     }
 }
 
-@Composable internal fun MonthView(rows: List<Entry>, anchor: LocalDate, now: ZonedDateTime, choose: (LocalDate) -> Unit) {
+@Composable internal fun MonthView(rows: List<Entry>, anchor: LocalDate, now: ZonedDateTime, createDay: ((LocalDate) -> Unit)? = null, choose: (LocalDate) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val month = anchor.withDayOfMonth(1)
     val first = weekStart(month, locale)
@@ -188,7 +200,7 @@ internal fun dateLabel(day: LocalDate, locale: Locale, style: FormatStyle = Form
                         repeat(7) { column ->
                             val date = first.plusDays((week * 7 + column).toLong())
                             val dayRows = onDay(rows, date, now.zone)
-                            Column(Modifier.weight(1f).fillMaxHeight().clickable { choose(date) }.padding(2.dp)) {
+                            Column(Modifier.weight(1f).fillMaxHeight().combinedClickable(onLongClick = createDay?.let { { it(date) } }, onClick = { choose(date) }).padding(2.dp)) {
                                 val today = date == now.toLocalDate()
                                 Text(date.dayOfMonth.toString(), Modifier.padding(3.dp), fontWeight = if (today) FontWeight.Bold else null,
                                     color = when { today -> MaterialTheme.colorScheme.primary

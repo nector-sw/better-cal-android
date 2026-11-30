@@ -18,6 +18,7 @@ data class Account(
     val expiresAt: Long? = null,
     val lastError: String? = null,
     val pendingClaims: String? = null,
+    val mail: String? = null,
 )
 
 @Entity(tableName = "calendars", primaryKeys = ["accountKey", "id"],
@@ -32,6 +33,7 @@ data class CalendarRow(
     val isDefault: Boolean,
     val selected: Boolean,
     val groupId: String? = null,
+    val ownerAddress: String? = null,
 )
 
 @Dao
@@ -44,6 +46,8 @@ interface CalendarDao {
     @Update suspend fun update(row: Account)
     @Delete suspend fun delete(row: Account)
 
+    @Query("SELECT * FROM calendars WHERE canEdit ORDER BY accountKey, isDefault DESC, name COLLATE NOCASE, id")
+    fun writableCalendars(): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE selected")
     fun selectedCalendars(): Flow<List<CalendarRow>>
     @Query("SELECT * FROM calendars WHERE accountKey = :key ORDER BY isDefault DESC, name COLLATE NOCASE, id")
@@ -60,7 +64,7 @@ interface CalendarDao {
     suspend fun hasOtherBinding(key: String, id: String): Boolean
 }
 
-@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class], version = 2, exportSchema = true)
+@Database(entities = [Account::class, CalendarRow::class, Event::class, SyncState::class], version = 3, exportSchema = true)
 abstract class CalendarDatabase : RoomDatabase() {
     abstract fun events(): EventDao
     abstract fun dao(): CalendarDao

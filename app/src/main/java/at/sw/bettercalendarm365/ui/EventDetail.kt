@@ -46,7 +46,7 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
     }
 }
 
-@Composable internal fun EventDetail(row: Entry, zone: ZoneId, back: () -> Unit) {
+@Composable internal fun EventDetail(row: Entry, zone: ZoneId, actions: @Composable () -> Unit = {}, back: () -> Unit) {
     val event = row.event
     val locale = LocalConfiguration.current.locales[0]
     val whenText = eventWhenText(event, zone, locale)
@@ -63,6 +63,7 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
             val organizer = listOf(event.organizerName, event.organizerAddress).filter(String::isNotBlank).joinToString(" · ")
             if (organizer.isNotBlank()) DetailField(R.string.organizer, organizer)
             DetailField(R.string.own_response, response(event.responseStatus))
+            actions()
             val people = remember(event.attendees) { Json.decodeFromString<List<Attendee>>(event.attendees) }
             if (people.isNotEmpty()) {
                 Text(stringResource(R.string.attendees), style = MaterialTheme.typography.labelLarge)

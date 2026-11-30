@@ -5,6 +5,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
 import at.sw.bettercalendarm365.data.*
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -47,6 +48,19 @@ class CalendarScreenshotTest {
 
     @Composable private fun Screen(screen: String) {
         when (screen) {
+            "new-event", "teams-event" -> {
+                val calendar = CalendarRow("lab", "c", "Projektteam", null, true, true, true)
+                val draft = EventDraft(now.toLocalDateTime(), teams = true)
+                EventEditor(if (screen == "new-event") draft else draft.copy(subject = "Projektwerkstatt",
+                    people = workshop.event.people()), null, calendar, listOf(Account("lab", "Labor", "", "lab.example")),
+                    listOf(calendar), {}, emptyList(), true, false, null, {}, {})
+            }
+            "series" -> { EventDetail(workshop, zone) {}; SeriesScope {} }
+            "confirmation" -> {
+                EventDetail(workshop, zone) {}
+                ConfirmOutgoing(deleteWrite(workshop.event)) {}
+            }
+            "rsvp" -> EventDetail(workshop, zone, actions = { ResponseSection(workshop.event, true) { _, _, _ -> } }) {}
             "detail" -> EventDetail(workshop, zone) {}
             "search", "empty" -> SearchResults(if (screen == "search") "Projekt" else "Exkursion", {}, false, {},
                 if (screen == "search") listOf(workshop, rows.last()) else emptyList(), now, window, true,
@@ -57,7 +71,7 @@ class CalendarScreenshotTest {
                     when (view) {
                         CalendarView.Agenda -> AgendaView(rows, window.copy(first = today), {})
                         CalendarView.Week -> TimeGrid(rows, today.minusDays(1), 7, now, {})
-                        else -> MonthView(rows, today, now, {})
+                        else -> MonthView(rows, today, now) {}
                     }
                 }
             }
@@ -67,9 +81,19 @@ class CalendarScreenshotTest {
     private fun capture(screen: String, dark: Boolean) {
         compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
         val mode = if (dark) "dark" else "light"
-        compose.onRoot().captureRoboImage("$screen-de-$mode.png")
+        (if (screen in listOf("confirmation", "series")) compose.onNode(isDialog()) else compose.onRoot()).captureRoboImage("$screen-de-$mode.png")
     }
 
+    @Test fun responseDark() = capture("rsvp", true)
+    @Test fun responseLight() = capture("rsvp", false)
+    @Test fun confirmationDark() = capture("confirmation", true)
+    @Test fun confirmationLight() = capture("confirmation", false)
+    @Test fun seriesDialogDark() = capture("series", true)
+    @Test fun seriesDialogLight() = capture("series", false)
+    @Test fun teamsEventDark() = capture("teams-event", true)
+    @Test fun teamsEventLight() = capture("teams-event", false)
+    @Test fun newEventDark() = capture("new-event", true)
+    @Test fun newEventLight() = capture("new-event", false)
     @Test fun agendaLight() = capture("agenda", false)
     @Test fun agendaDark() = capture("agenda", true)
     @Test fun weekLight() = capture("week", false)

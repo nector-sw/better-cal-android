@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 
 internal const val EVENT_FIELDS = "id,seriesMasterId,type,subject,start,end,isAllDay,originalStartTimeZone," +
     "originalEndTimeZone,location,organizer,attendees,responseStatus,showAs,sensitivity,isCancelled," +
-    "isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,categories,body,lastModifiedDateTime,changeKey"
+    "isOrganizer,isReminderOn,reminderMinutesBeforeStart,recurrence,isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,categories,body,lastModifiedDateTime,changeKey"
 
 internal fun decodeClaims(header: List<String>): String? {
     val encoded = header.firstNotNullOfOrNull {
@@ -46,7 +46,7 @@ private fun floatingDate(date: JsonObject, instant: Instant, original: String?):
         else instant.atZone(zone(original)).toLocalDate().toString()
 }
 
-internal fun JsonObject.toEvent(accountId: String, calendarId: String): Event {
+internal fun JsonObject.toEvent(accountId: String, calendarId: String, fullBody: Boolean = false): Event {
     val start = getValue("start").jsonObject
     val end = getValue("end").jsonObject
     val from = eventInstant(start)
@@ -66,20 +66,23 @@ internal fun JsonObject.toEvent(accountId: String, calendarId: String): Event {
     val address = organizer.str("address").orEmpty()
     val graphBody = obj("body")
     val content = graphBody.str("content").orEmpty()
-    val body = (if (graphBody.str("contentType").equals("html", ignoreCase = true))
-        Html.fromHtml(content, Html.FROM_HTML_MODE_COMPACT).toString().trimEnd() else content).take(20_000)
+    val plain = if (graphBody.str("contentType").equals("html", ignoreCase = true))
+        Html.fromHtml(content, Html.FROM_HTML_MODE_COMPACT).toString().trimEnd() else content
+    val body = if (fullBody) plain else plain.take(20_000)
     val fields = listOf(subject, location, name, address) + tags + people.flatMap { listOf(it.name, it.address) }
     return Event(
         accountId = accountId, calendarId = calendarId, eventId = getValue("id").jsonPrimitive.content,
         startUtcMillis = from.toEpochMilli(), endUtcMillis = to.toEpochMilli(),
         seriesMasterId = str("seriesMasterId"), type = str("type"), subject = subject,
-        isAllDay = allDay,
+        isAllDay = allDay, isOrganizer = str("isOrganizer")?.toBoolean(),
+        reminder = if (str("isReminderOn").toBoolean()) str("reminderMinutesBeforeStart")?.toIntOrNull() ?: 15 else null,
+        recurrence = obj("recurrence")?.toString(),
         allDayStartDate = if (allDay) floatingDate(start, from, str("originalStartTimeZone")) else null,
         allDayEndDate = if (allDay) floatingDate(end, to, str("originalEndTimeZone") ?: str("originalStartTimeZone")) else null,
         location = location, organizerName = name, organizerAddress = address, attendees = Json.encodeToString(people),
         responseStatus = obj("responseStatus").str("response").orEmpty(), showAs = str("showAs").orEmpty(),
         sensitivity = str("sensitivity").orEmpty(), isCancelled = str("isCancelled").toBoolean(),
-        isOnlineMeeting = str("isOnlineMeeting").toBoolean(),
+        isOnlineMeeting = str("isOnlineMeeting").toBoolean(), hasMeetingLink = containsMeetingLink(content),
         joinUrl = obj("onlineMeeting").str("joinUrl")?.takeIf(String::isNotBlank) ?: str("onlineMeetingUrl"),
         webLink = str("webLink"), categories = Json.encodeToString(tags), bodyText = body,
         lastModified = str("lastModifiedDateTime"), changeKey = str("changeKey"),

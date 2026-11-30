@@ -12,6 +12,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GraphEventTest {
+    @Test fun editorReadsEntireDescriptionWhileRoomKeepsSearchPreview() {
+        val body = "x".repeat(21_000)
+        val json = Json.parseToJsonElement("""{"id":"e","start":{"dateTime":"2026-05-12T10:00:00Z"},
+            "end":{"dateTime":"2026-05-12T11:00:00Z"},"body":{"contentType":"text","content":"$body"}}""").jsonObject
+        val full = json.toEvent("a", "c", fullBody = true)
+        assertEquals(body, full.bodyText)
+        assertEquals(json.toEvent("a", "c"), full.forCache())
+    }
+
+    @Test fun safeLinkInHtmlProtectsMeetingBlockEvenWhenVisibleTextHasNoUrl() {
+        val graph = """{"id":"e","start":{"dateTime":"2026-05-12T10:00:00Z"},"end":{"dateTime":"2026-05-12T11:00:00Z"},
+            "body":{"contentType":"html","content":"<a href='https%253A%252F%252Fteams.microsoft.com%252Fmeet%252Fexample'>Join</a>"}}"""
+        val event = Json.parseToJsonElement(graph).jsonObject.toEvent("a", "c")
+        assertEquals("Join", event.bodyText)
+        assertTrue(event.hasMeetingLink)
+    }
+
     @Test fun midnightRepresentationsGiveTheSameFloatingDateAcrossDstAndDeviceZones() {
         for ((start, end) in listOf(
             "2026-03-29T00:00:00.0000000" to "2026-03-30T00:00:00.0000000",

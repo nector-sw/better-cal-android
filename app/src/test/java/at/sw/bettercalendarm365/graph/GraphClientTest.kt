@@ -26,6 +26,22 @@ import org.junit.Test
 private fun json(body: String) = MockResponse.Builder().body(body).build()
 
 class GraphClientTest {
+    @Test fun timeoutsNeverReplayMutations() = runBlocking {
+        val c = CalendarRow("a", "c", "Team", null, true, true, true)
+        val json = kotlinx.serialization.json.JsonObject(emptyMap())
+        for (method in listOf("POST", "PATCH", "DELETE")) {
+            var attempts = 0
+            val http = OkHttpClient.Builder().addInterceptor {
+                attempts++
+                throw SocketTimeoutException("ambiguous")
+            }.build()
+            val graph = GraphClient(http = http) { fail("Unexpected write retry") }
+            val write = EventWrite(method, "e".takeUnless { method == "POST" }, json.takeUnless { method == "DELETE" }, emptyList())
+            assertTrue(runCatching { graph.mutate("fixture", c, write) }.exceptionOrNull() is SocketTimeoutException)
+            assertEquals(1, attempts)
+        }
+    }
+
     @Test fun mapsAndFiltersBeforeReadingNextPageAndRetriesOnlyThatPage() = runBlocking {
         val base = "https://graph.example/".toHttpUrl()
         val paths = mutableListOf<String>()

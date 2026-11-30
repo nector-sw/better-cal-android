@@ -25,3 +25,14 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
             FOREIGN KEY(accountId, calendarId) REFERENCES calendars(accountKey, id) ON DELETE CASCADE)""")
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE accounts ADD COLUMN mail TEXT")
+        db.execSQL("ALTER TABLE calendars ADD COLUMN ownerAddress TEXT")
+        db.execSQL("ALTER TABLE events ADD COLUMN isOrganizer INTEGER")
+        db.execSQL("ALTER TABLE events ADD COLUMN reminder INTEGER")
+        db.execSQL("ALTER TABLE events ADD COLUMN recurrence TEXT")
+        db.execSQL("ALTER TABLE events ADD COLUMN hasMeetingLink INTEGER NOT NULL DEFAULT 0")
+    }
+}

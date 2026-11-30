@@ -203,7 +203,7 @@ class CalendarInteractionTest {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         val manager = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(manager).setNetworkCapabilities(manager.activeNetwork,
-            shadowOf(org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+            shadowOf(org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()).apply { addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
         val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()
         try {
             val account = Account("a", "Lab", "", "lab.example", state = AccountState.SIGNED_IN)

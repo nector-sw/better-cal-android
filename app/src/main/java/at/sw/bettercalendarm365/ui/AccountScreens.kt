@@ -54,6 +54,7 @@ internal fun AccountList(accounts: List<Account>, busy: Boolean, add: () -> Unit
                     }
                     Text(stringResource(status), color = if (account.state == AccountState.ERROR)
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    account.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     FlowRow {
                         if (account.state != AccountState.SIGNED_IN) {
                             TextButton(onClick = { action(Action.SIGN_IN, account) }, enabled = !busy) {

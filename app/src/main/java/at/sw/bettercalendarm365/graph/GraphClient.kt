@@ -1,7 +1,9 @@
 package at.sw.bettercalendarm365.graph
 
 import at.sw.bettercalendarm365.data.*
-import kotlinx.serialization.json.JsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.serialization.json.*
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
@@ -58,9 +60,13 @@ private class RetryBudget {
     }
 }
 
-class GraphFailure(val status: Int, val claims: String? = null) : IOException("Graph HTTP $status")
+class GraphFailure(val status: Int, val claims: String? = null, detail: String? = null) :
+    IOException(listOfNotNull("Graph HTTP $status", detail).joinToString(" · "))
 
 interface CalendarService {
+    suspend fun event(token: String, calendar: CalendarRow, id: String): Event
+    suspend fun mutate(token: String, calendar: CalendarRow, write: EventWrite): Event?
+    suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String): Event?
     suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow,
         include: (Event) -> Boolean = { true }): List<Event>
     suspend fun me(token: String): GraphUser
@@ -87,6 +93,7 @@ class GraphClient(
             } else response
         }
         .build()
+    private companion object { const val EVENT_PREFER = "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"" }
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun endpoint(vararg segments: String, fields: String) = base.newBuilder().apply {
@@ -122,8 +129,46 @@ class GraphClient(
         }
     }
 
+    private fun eventUrl(calendar: CalendarRow, id: String?, action: String? = null) = base.newBuilder().apply {
+        addPathSegment("me")
+        if (action == null) {
+            calendar.groupId?.let { addPathSegment("calendarGroups"); addPathSegment(it) }
+            addPathSegment("calendars")
+            addPathSegment(calendar.id)
+        }
+        addPathSegment("events")
+        id?.let { addPathSegment(it) }
+        action?.let { addPathSegment(it) }
+    }.build()
+
+    override suspend fun event(token: String, calendar: CalendarRow, id: String): Event {
+        val url = eventUrl(calendar, id).newBuilder().addQueryParameter("\$select", EVENT_FIELDS).build()
+        return json.parseToJsonElement(get(url, token, RetryBudget(), events = true, originalBody = true)).jsonObject
+            .toEvent(calendar.accountKey, calendar.id, fullBody = true)
+    }
+
+    override suspend fun findCreation(token: String, calendar: CalendarRow, transaction: String): Event? {
+        val url = eventUrl(calendar, null).newBuilder().addQueryParameter("\$select", "id,transactionId").build()
+        val ids = pages<JsonObject, String>(url, token, RetryBudget(), firstMatch = true) {
+            it["id"]?.jsonPrimitive?.content?.takeIf { _ -> it["transactionId"]?.jsonPrimitive?.content == transaction }
+        }
+        return ids.firstOrNull()?.let { event(token, calendar, it) }
+    }
+
+    override suspend fun mutate(token: String, calendar: CalendarRow, write: EventWrite): Event? {
+        val request = Request.Builder().url(eventUrl(calendar, write.id, write.reply?.action))
+            .header("Authorization", "Bearer $token").header("Prefer", EVENT_PREFER)
+            .apply { write.changeKey?.let { header("If-Match", "W/\"$it\"") } }
+            .method(write.method, write.body?.toString()?.toRequestBody("application/json".toMediaType())).build()
+        val result = execute(request, RetryBudget(), writing = true)
+        if (result.isBlank()) return null
+        // A successful response can omit fields. Reconcile it through a
+        // separate GET so an authentication challenge there cannot replay a write.
+        return runCatching { json.parseToJsonElement(result).jsonObject.toEvent(calendar.accountKey, calendar.id) }.getOrNull()
+    }
+
     private suspend inline fun <reified T, R : Any> pages(first: HttpUrl, token: String, budget: RetryBudget,
-        events: Boolean = false, transform: (T) -> R?): MutableList<R> {
+        events: Boolean = false, firstMatch: Boolean = false, transform: (T) -> R?): MutableList<R> {
         var url: HttpUrl? = first
         val seen = mutableSetOf<HttpUrl>()
         val result = mutableListOf<R>()
@@ -132,23 +177,30 @@ class GraphClient(
                 !seen.add(url)) throw IOException("Invalid Graph pagination")
             val page = json.decodeFromString<Page<T>>(get(url, token, budget, events))
             page.value.mapNotNullTo(result, transform)
+            if (firstMatch && result.isNotEmpty()) return result
             url = page.next?.toHttpUrl()
         }
         return result
     }
 
-    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false): String {
+    private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false, originalBody: Boolean = false): String {
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .apply { if (events) header("Prefer", "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"") }.build()
+            .apply { if (events) header("Prefer", if (originalBody) "outlook.timezone=\"UTC\"" else EVENT_PREFER) }.build()
+        return execute(request, budget, writing = false)
+    }
+
+    private suspend fun execute(request: Request, budget: RetryBudget, writing: Boolean): String {
         for (attempt in 0..3) {
             val response = try {
                 client.newCall(request).readGraphResponse()
             } catch (e: IOException) {
+                if (writing) throw e
                 pause(budget.nextWait(e, null, attempt))
                 continue
             }
             response.body?.let { return it }
-            val failure = GraphFailure(response.code, response.claims)
+            val failure = GraphFailure(response.code, response.claims, response.detail)
+            if (writing && response.code != 429) throw failure
             if (response.code !in setOf(429, 503, 504)) throw failure
             pause(budget.nextWait(failure, response.retryAfter, attempt))
         }
@@ -156,7 +208,7 @@ class GraphClient(
     }
 }
 
-internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?, val claims: String?)
+internal data class GraphResponse(val code: Int, val retryAfter: String?, val body: String?, val claims: String?, val detail: String? = null)
 
 internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
@@ -167,7 +219,11 @@ internal suspend fun Call.readGraphResponse(): GraphResponse = suspendCancellabl
             continuation.resumeWith(runCatching {
                 response.use {
                     GraphResponse(it.code, it.header("Retry-After"), if (it.isSuccessful) it.body.string() else null,
-                        if (it.code == 401) decodeClaims(it.headers("WWW-Authenticate")) else null)
+                        if (it.code == 401) decodeClaims(it.headers("WWW-Authenticate")) else null,
+                        if (it.isSuccessful) null else runCatching {
+                            val error = Json.parseToJsonElement(it.peekBody(8192).string()).jsonObject["error"]?.jsonObject
+                            listOfNotNull(error?.get("code"), error?.get("message")).joinToString(" · ") { v -> v.jsonPrimitive.content }.take(360)
+                        }.getOrNull())
                 }
             })
         }

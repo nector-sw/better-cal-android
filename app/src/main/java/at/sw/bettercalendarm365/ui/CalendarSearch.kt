@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
     var extra by remember(query, body, base, selected) { mutableStateOf(emptyList<Entry>()) }
     var failure by remember(query, body, base, selected) { mutableStateOf(false) }
     var loading by remember(query, body, base, selected) { mutableStateOf(false) }
-    var detail by remember(query, body, base, selected) { mutableStateOf<Entry?>(null) }
+    var detail by rememberSaveable(query, body, base, selected) { mutableStateOf<Entry?>(null) }
     val window = DateWindow.full(now.toLocalDate(), base.zone, years)
     val shownWindow = if (failure) DateWindow.full(now.toLocalDate(), base.zone, years + 1) else window
     val rows = remember(local, extra, now) {
@@ -69,7 +69,10 @@ import kotlinx.coroutines.launch
     } else {
         val e = detail!!.event
         val current = rows.find { it.event.sameId(e) }
-        if (current != null) EventDetail(current, now.zone) { detail = null }
+        if (current != null) DetailRoute(repository, current, now.zone, online, back = { detail = null }, onChanged = {
+            extra = extra.filterNot { it.event.sameId(e) }
+            detail = null
+        })
         else LaunchedEffect(Unit) { detail = null }
     }
 }

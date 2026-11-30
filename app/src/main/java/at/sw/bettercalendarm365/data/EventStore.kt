@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class Attendee(val name: String, val address: String, val type: String, val response: String)
+data class Attendee(val name: String, val address: String, val type: String, val response: String) : java.io.Serializable
 
 @Entity(tableName = "events", primaryKeys = ["accountId", "calendarId", "eventId"],
     foreignKeys = [ForeignKey(entity = CalendarRow::class, parentColumns = ["accountKey", "id"],
@@ -28,7 +28,15 @@ data class Event(
     val joinUrl: String? = null, val webLink: String? = null, val categories: String = "[]",
     val bodyText: String = "", val lastModified: String? = null, val changeKey: String? = null,
     val searchText: String = "", val bodySearchText: String = "",
-) {
+    val isOrganizer: Boolean? = null, val reminder: Int? = null, val recurrence: String? = null,
+    @ColumnInfo(defaultValue = "0") val hasMeetingLink: Boolean = false,
+) : java.io.Serializable {
+    fun forCache(): Event {
+        if (bodyText.length <= 20_000) return this
+        val preview = bodyText.take(20_000)
+        return copy(bodyText = preview, bodySearchText = EventSearch.normalize(preview))
+    }
+
     fun sameId(other: Event) = accountId == other.accountId && calendarId == other.calendarId && eventId == other.eventId
     fun start(zone: ZoneId): ZonedDateTime = allDayStartDate?.let { LocalDate.parse(it).atStartOfDay(zone) }
         ?: Instant.ofEpochMilli(startUtcMillis).atZone(zone)
@@ -46,7 +54,7 @@ data class SyncState(val accountId: String, val calendarId: String, val windowSt
         day >= LocalDate.parse(windowStart) && day < LocalDate.parse(windowEnd)
 }
 
-data class Entry(@Embedded val event: Event, val calendarName: String, val color: String?, val accountLabel: String)
+data class Entry(@Embedded val event: Event, val calendarName: String, val color: String?, val accountLabel: String) : java.io.Serializable
 
 data class DateWindow(val first: LocalDate, val until: LocalDate, val zone: ZoneId) {
     val start: Instant get() = first.atStartOfDay(zone).toInstant()
@@ -85,8 +93,14 @@ private const val ENTRIES = """SELECT e.*, c.name AS calendarName, c.color, a.la
  FROM events e JOIN calendars c ON c.accountKey=e.accountId AND c.id=e.calendarId
  JOIN accounts a ON a.key=e.accountId WHERE c.selected AND """
 
+data class EventContacts(val organizerName: String, val organizerAddress: String, val attendees: String)
+
 @Dao
 interface EventDao {
+    @Query("SELECT organizerName, organizerAddress, attendees FROM events WHERE accountId=:account")
+    fun contacts(account: String): Flow<List<EventContacts>>
+    @Query("DELETE FROM events WHERE accountId=:key AND calendarId=:calendar AND (eventId=:id OR seriesMasterId=:id)")
+    suspend fun removeEvent(key: String, calendar: String, id: String)
     @Upsert suspend fun put(rows: List<Event>)
     @Upsert suspend fun save(state: SyncState)
     @Query("SELECT * FROM sync_state") fun states(): Flow<List<SyncState>>

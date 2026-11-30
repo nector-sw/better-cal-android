@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import at.sw.bettercalendarm365.calendarOnline
 import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 import java.time.*
@@ -29,14 +30,13 @@ import kotlinx.coroutines.delay
 
 @Composable private fun connected(): Boolean {
     val manager = LocalContext.current.getSystemService(ConnectivityManager::class.java)!!
-    fun online() = manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-    val value by produceState(online(), manager) {
+    val value by produceState(manager.calendarOnline(), manager) {
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { value = online() }
-            override fun onLost(network: Network) { value = online() }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { value = manager.calendarOnline() }
+            override fun onLost(network: Network) { value = manager.calendarOnline() }
         }
         manager.registerDefaultNetworkCallback(callback)
-        value = online()
+        value = manager.calendarOnline()
         awaitDispose { manager.unregisterNetworkCallback(callback) }
     }
     return value
@@ -94,7 +94,7 @@ private data class Destination(
     }
     val states by repository.states.collectAsStateWithLifecycle(emptyList())
     val online = connected()
-    var detail by remember { mutableStateOf<Entry?>(null) }
+    var detail by rememberSaveable { mutableStateOf<Entry?>(null) }
     val calendars by repository.selectedCalendars.collectAsStateWithLifecycle(emptyList())
     val selected = calendars.map { it.accountKey to it.id }.toSet()
     val extra = current.extendedHit?.takeIf { (it.event.accountId to it.event.calendarId) in selected &&
@@ -110,10 +110,19 @@ private data class Destination(
             })
     }
     if (!visible || current.search) return
+    var creating by rememberSaveable { mutableStateOf<LocalDateTime?>(null) }
+    fun createDay(date: LocalDate) { creating = date.atTime(minOf(now.hour + 1, 23), 0) }
+    if (creating != null) {
+        EditorRoute(repository, creating!!, null, online, { creating = null }, { creating = null })
+        return
+    }
     if (detail != null) {
         val e = detail!!.event
         val found = entries.find { it.event.sameId(e) }
-        if (found != null) EventDetail(found, now.zone) { detail = null }
+        if (found != null) DetailRoute(repository, found, now.zone, online, back = { detail = null }, onChanged = {
+            stack = ArrayList(stack.map { it.copy(extendedHit = it.extendedHit?.takeUnless { hit -> hit.event.sameId(e) }) })
+            detail = null
+        })
         else if (rows != null) LaunchedEffect(Unit) { detail = null }
     } else {
         fun move(direction: Long) {
@@ -133,17 +142,17 @@ private data class Destination(
                 else if (next == CalendarView.Agenda) setDay(today)
             },
             ::move, { setDay(today) }, ::openSearch,
-            accountsPage, diagnostics) {
+            accountsPage, diagnostics, create = { creating = anchor.atTime(now.hour, if (now.minute < 30) 0 else 30).plusMinutes(30) }) {
             contentState.SaveableStateProvider(view.name) {
                 when (view) {
                     CalendarView.Agenda -> if (rows != null) key(day) { AgendaView(rows, window, { detail = it },
-                        if (until < full.until) ({ limit += 30 }) else null) }
-                    CalendarView.Month -> MonthView(rows.orEmpty(), anchor, now) { push(Destination(CalendarView.Day, it.toEpochDay())) }
+                        if (until < full.until) ({ limit += 30 }) else null, ::createDay) }
+                    CalendarView.Month -> MonthView(rows.orEmpty(), anchor, now, ::createDay) { push(Destination(CalendarView.Day, it.toEpochDay())) }
                     else -> {
                         if (extra != null && selected.any { (account, calendar) ->
                             states.none { it.accountId == account && it.calendarId == calendar && it.covers(anchor) }
                         }) Section(stringResource(R.string.day_not_cached))
-                        TimeGrid(entries, first, if (view == CalendarView.Day) 1 else 7, now) { detail = it }
+                        TimeGrid(entries, first, if (view == CalendarView.Day) 1 else 7, now, { detail = it }, { creating = it }, ::createDay)
                     }
                 }
             }
@@ -155,9 +164,15 @@ private data class Destination(
 @Composable internal fun CalendarFrame(view: CalendarView, anchor: LocalDate, now: ZonedDateTime,
     online: Boolean, sync: String?, error: Boolean, busy: Boolean, refresh: () -> Unit,
     switch: (CalendarView) -> Unit, move: (Long) -> Unit, today: () -> Unit, search: () -> Unit,
-    accounts: () -> Unit, diagnostics: () -> Unit, content: @Composable () -> Unit) {
+    accounts: () -> Unit, diagnostics: () -> Unit, create: () -> Unit = {}, content: @Composable () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val labels = listOf(R.string.agenda, R.string.day, R.string.week, R.string.month)
+    val prefs = editorPrefs()
+    var settings by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(prefs.getBoolean("confirm", true)) }
+    if (settings) AlertDialog({ settings = false }, title = { Text(stringResource(R.string.settings)) }, text = {
+        Toggle(R.string.confirm_setting, confirm) { confirm = it; prefs.edit().putBoolean("confirm", it).apply() }
+    }, confirmButton = { TextButton({ settings = false }) { Text(stringResource(R.string.ok)) } })
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,6 +189,7 @@ private data class Destination(
                 val label = stringResource(R.string.menu)
                 IconButton({ menu = true }, Modifier.semantics { contentDescription = label }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(stringResource(R.string.settings)) }, { menu = false; settings = true })
                     for ((id, action) in listOf(R.string.accounts to accounts, R.string.refresh to refresh, R.string.diagnostics to diagnostics))
                         DropdownMenuItem({ Text(stringResource(id)) }, { menu = false; action() })
                 }
@@ -208,7 +224,13 @@ private data class Destination(
             detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
                 if (kotlin.math.abs(distance) > 48.dp.toPx()) navigate(if (distance < 0) 1 else -1)
             }) { change, dx -> change.consume(); distance += dx }
-        }) { Column { content() } }
+        }) {
+            Column { content() }
+            val label = stringResource(R.string.new_event)
+            FloatingActionButton(create, Modifier.align(Alignment.BottomEnd).padding(16.dp).semantics { contentDescription = label }) {
+                Text("+", style = MaterialTheme.typography.headlineMedium)
+            }
+        }
     }
 }
 

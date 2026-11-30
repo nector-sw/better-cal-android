@@ -38,7 +38,7 @@ class CalendarWorkerTest {
                 override suspend fun forget(key: String) = error("unexpected")
                 override suspend fun signOut(account: Account) = error("unexpected")
             }
-            val service = object : CalendarService {
+            val service = object : CalendarService by GraphClient() {
                 override suspend fun me(token: String) = GraphUser("a", "test@lab.example")
                 override suspend fun calendars(token: String) = listOf(GraphCalendar("one", "Team", isDefaultCalendar = true))
                 override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean) = emptyList<Event>()

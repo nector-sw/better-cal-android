@@ -14,6 +14,23 @@ import org.robolectric.annotation.Config
 class MigrationTest {
     @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), CalendarDatabase::class.java)
 
+    @Test fun versionTwoPreservesCalendarPermissionsAndCachedEvent() {
+        val name = "v2-upgrade"
+        helper.createDatabase(name, 2).use { db ->
+            db.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
+            db.execSQL("INSERT INTO calendars VALUES ('a','c','Team',NULL,1,1,1,NULL)")
+            db.execSQL("""INSERT INTO events VALUES ('a','c','e',1,2,'Plan',NULL,NULL,0,NULL,NULL,'','','','[]','','','',0,0,NULL,NULL,'[]','',NULL,NULL,'','')""")
+        }
+        helper.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3).use { db ->
+            db.query("SELECT canEdit, subject, isOrganizer, reminder, recurrence FROM calendars JOIN events ON calendarId=id").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+                assertEquals("Plan", it.getString(1))
+                for (column in 2..4) assertTrue(it.isNull(column))
+            }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {

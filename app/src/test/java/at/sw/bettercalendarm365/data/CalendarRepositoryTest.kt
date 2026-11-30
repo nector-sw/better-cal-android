@@ -75,7 +75,7 @@ class CalendarRepositoryTest {
                 check(!failForget)
             }
         }
-        repo = CalendarRepository(db, auth, object : CalendarService {
+        repo = CalendarRepository(db, auth, object : CalendarService by GraphClient() {
             override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, include: (Event) -> Boolean): List<Event> {
                 windows.add(calendar.id to window)
                 if (token == "cached") calendarChallenge?.let { throw GraphFailure(401, it) }
@@ -229,8 +229,8 @@ class CalendarRepositoryTest {
         assertTrue(repo.calendars(key).first().isEmpty())
     }
 
-    @Test fun exportedV2SchemaMatchesTheDatabaseRoomCreates() {
-        val file = File("schemas/${CalendarDatabase::class.java.name}/2.json")
+    @Test fun exportedV3SchemaMatchesTheDatabaseRoomCreates() {
+        val file = File("schemas/${CalendarDatabase::class.java.name}/3.json")
         val schema = Json.parseToJsonElement(file.readText()).jsonObject.getValue("database").jsonObject
         val sqlite = db.openHelper.readableDatabase
         assertEquals(sqlite.version, schema.getValue("version").jsonPrimitive.int)

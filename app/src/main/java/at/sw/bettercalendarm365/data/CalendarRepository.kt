@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import at.sw.bettercalendarm365.graph.CalendarService
 import at.sw.bettercalendarm365.graph.FreeBusyUnavailable
 import at.sw.bettercalendarm365.graph.GraphFailure
+import com.microsoft.identity.client.exception.MsalDeclinedScopeException
 import com.microsoft.identity.client.exception.MsalException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
 import java.time.*
@@ -154,11 +155,18 @@ class CalendarRepository(
 
     private class ClaimsRequired(val claims: String?, val reason: Exception) : Exception(reason)
 
+    private suspend fun <T> recordDeclinedScopes(account: Account, acquire: suspend () -> T): T = try {
+        acquire()
+    } catch (failure: MsalDeclinedScopeException) {
+        dao.recordScopes(account.key, account.msalId, failure.grantedScopes.sorted().joinToString(", "))
+        throw failure
+    }
+
     // A session spans discovery and all calendarView pages for one account.
     private inner class Session(val account: Account) {
         private var access: Access? = null
         private suspend fun acquire(binding: Account, force: Boolean = false): Access {
-            val token = auth.silent(binding, force)
+            val token = recordDeclinedScopes(binding) { auth.silent(binding, force) }
             dao.recordScopes(account.key, account.msalId, token.scopes.sorted().joinToString(", "))
             access = token
             return token
@@ -322,7 +330,7 @@ class CalendarRepository(
     }
 
     suspend fun signIn(key: String, acquire: suspend (Account) -> Identity) = perform(key) { old ->
-        val identity = acquire(old)
+        val identity = recordDeclinedScopes(old) { acquire(old) }
         val changed = old.msalId != identity.id
         if (changed) release(old)
         val account = old.copy(msalId = identity.id, upn = identity.username,
@@ -347,7 +355,7 @@ class CalendarRepository(
             val ownAddresses = listOfNotNull(me.mail, me.userPrincipalName, account.upn)
             val rows = listing.calendars.map {
                 val owner = it.owner?.address?.trim().orEmpty()
-                val isDefault = it.id == listing.defaultId
+                val isDefault = if (listing.defaultId == null) previous[it.id]?.isDefault == true else it.id == listing.defaultId
                 CalendarRow(account.key, it.id, it.name, it.hexColor?.takeIf(String::isNotBlank) ?: it.color, it.canEdit,
                     isDefault, previous[it.id]?.selected ?: isDefault, it.groupId,
                     ownerAddress = owner.takeIf(String::isNotEmpty), hasExternalOwner = owner.isNotEmpty() && ownAddresses.none { address -> owner.equals(address, true) })
@@ -356,13 +364,16 @@ class CalendarRepository(
             val report = listing.report
             val absent = previous.values.filter { it.id !in ids }
             val (retained, removed) = absent.partition {
-                it.isPerson || !report.primary.complete || !report.groups.complete ||
+                it.isPerson || report.throttled || (listing.defaultId == null && it.isDefault) ||
+                    !report.primary.complete || !report.groups.complete ||
                     report.perGroup[it.groupId]?.complete == false
             }
             dao.deleteCalendars(removed)
             dao.insertCalendars(rows)
-            dao.insertCalendars(retained.filter { !it.isPerson && it.isDefault != (it.id == listing.defaultId) }
-                .map { it.copy(isDefault = it.id == listing.defaultId) })
+            if (listing.defaultId != null) {
+                dao.insertCalendars(retained.filter { !it.isPerson && it.isDefault != (it.id == listing.defaultId) }
+                    .map { it.copy(isDefault = it.id == listing.defaultId) })
+            }
             for (row in rows) if (row.selected && row.id !in previous) columns.assignIfUnfiled(account.key, row.id)
             val merged = rows + retained
             val shared = merged.count { !it.isPerson && it.hasExternalOwner }

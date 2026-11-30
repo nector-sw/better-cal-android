@@ -47,7 +47,7 @@ interface CalendarDao {
     @Query("SELECT * FROM accounts WHERE `key` = :key")
     suspend fun account(key: String): Account?
     @Insert suspend fun insert(row: Account)
-    @Query("UPDATE accounts SET grantedScopes = :scopes WHERE `key` = :key AND msalId = :identity AND grantedScopes IS NOT :scopes")
+    @Query("UPDATE accounts SET grantedScopes = :scopes WHERE `key` = :key AND msalId IS :identity AND grantedScopes IS NOT :scopes")
     suspend fun recordScopes(key: String, identity: String?, scopes: String)
     @Update suspend fun update(row: Account)
     @Delete suspend fun delete(row: Account)

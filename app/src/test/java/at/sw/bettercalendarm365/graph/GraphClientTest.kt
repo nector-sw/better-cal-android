@@ -164,7 +164,7 @@ class GraphClientTest {
             server.enqueue(json("""{"value":[]}"""))
             server.enqueue(json("""{"id":"default"}"""))
             server.enqueue(json("""{"value":[]}"""))
-            assertTrue(client.calendars("fixture").calendars.isEmpty())
+            assertEquals("default", client.calendars("fixture").calendars.single().id)
             server.enqueue(MockResponse.Builder().code(403).build())
             assertEquals(403, (runCatching { client.me("fixture") }.exceptionOrNull() as GraphFailure).status)
             assertEquals(listOf(1000L), waits)
@@ -198,6 +198,21 @@ class GraphClientTest {
                 assertEquals(0, other.requestCount)
                 assertEquals(3, server.requestCount)
             }
+        }
+    }
+
+    @Test fun addsFullDefaultCalendarOnlyWhenMissingFromAllPages() = runBlocking {
+        for (listedInGroup in listOf(false, true)) MockWebServer().use { server ->
+            server.start()
+            server.enqueue(json("""{"value":[]}"""))
+            server.enqueue(json("""{"id":"home","name":"Home","canEdit":true,"hexColor":"#abcdef","owner":{"address":"home@lab.example"}}"""))
+            server.enqueue(json("""{"value":[{"id":"g"}]}"""))
+            server.enqueue(json(if (listedInGroup) """{"value":[{"id":"home","name":"Listed"}]}""" else """{"value":[]}"""))
+            val listing = GraphClient(server.url("/")).calendars("fixture")
+            assertEquals("home", listing.defaultId)
+            val expected = if (listedInGroup) GraphCalendar("home", "Listed", groupId = "g")
+                else GraphCalendar("home", "Home", hexColor = "#abcdef", canEdit = true, owner = Owner(address = "home@lab.example"))
+            assertEquals(listOf(expected), listing.calendars)
         }
     }
 

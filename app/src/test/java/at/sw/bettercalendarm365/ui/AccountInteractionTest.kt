@@ -33,10 +33,11 @@ class AccountInteractionTest {
     @Test fun diagnosticsShowsSourceCountsAndHintForMissingSharedGrant() {
         val scopes = mutableStateOf("User.Read")
         val report = DiscoveryReport(ListingCount(3, skipped = 1), ListingCount(1),
-            mapOf("private-group-id" to ListingCount(0, error = "HTTP 403 · ErrorAccessDenied")), shared = 2)
+            mapOf("private-group-id" to ListingCount(0, error = "HTTP 403 · ErrorAccessDenied")), shared = 2, defaultError = "HTTP 404")
         val account = Account("lab", "Lab", "", "lab.example", discoveryReport = Json.encodeToString(report))
         compose.setContent { Diagnostics(listOf(account.copy(grantedScopes = scopes.value))) }
-        for (line in listOf("Granted scopes · User.Read", "/me/calendars · 3 · Incomplete", "Calendar groups · 1",
+        for (line in listOf("Granted scopes · User.Read", "/me/calendars · 3 · Incomplete", "/me/calendar · HTTP 404",
+            "Calendar groups · 1",
             "Group 1 · 0 · Incomplete · HTTP 403 · ErrorAccessDenied", "Shared calendars (including cached) · 2",
             "Skipped entries · 1")) compose.onNodeWithText(line).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private-group-id", substring = true).assertDoesNotExist()

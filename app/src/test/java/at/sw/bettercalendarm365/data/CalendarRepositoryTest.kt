@@ -4,7 +4,9 @@ import androidx.room.Room
 import at.sw.bettercalendarm365.auth.*
 import at.sw.bettercalendarm365.core.AccountInput
 import at.sw.bettercalendarm365.graph.*
+import com.microsoft.identity.client.AcquireTokenSilentParameters
 import com.microsoft.identity.client.AuthenticationCallback
+import com.microsoft.identity.client.exception.MsalDeclinedScopeException
 import com.microsoft.identity.client.exception.MsalUiRequiredException
 import java.time.*
 import java.io.File
@@ -343,6 +345,125 @@ class CalendarRepositoryTest {
         assertTrue(repo.calendars(key).first().isEmpty())
     }
 
+    private fun useDiscoveryGraph(respond: Response.Builder.(String) -> String) {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath.removePrefix("/v1.0")
+            requests.add(path)
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture")
+            val body = if (path == "/me") """{"id":"user","userPrincipalName":"user@lab.example"}"""
+                else response.respond(path)
+            response.body(body.toResponseBody()).build()
+        }.build()
+        repo = CalendarRepository(db, auth, GraphClient(http = http) { fail("Unexpected retry") }, clock)
+        requests.clear()
+    }
+
+    @Test fun groupUnauthorizedReachesSessionWithItsClaims() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val snapshot = db.dao().snapshot(key)
+        val claims = """{"access_token":{"fixture":null}}"""
+        val encoded = java.util.Base64.getEncoder().encodeToString(claims.toByteArray())
+        rejected.add("ui")
+        useDiscoveryGraph { path ->
+            when (path) {
+                "/me/calendar" -> """{"id":"one"}"""
+                "/me/calendarGroups" -> """{"value":[{"id":"g"}]}"""
+                "/me/calendarGroups/g/calendars" -> {
+                    code(401).header("WWW-Authenticate", "Bearer claims=\"$encoded\"")
+                    "{}"
+                }
+                else -> """{"value":[]}"""
+            }
+        }
+        repo.refresh(key)
+        assertEquals(listOf(false, true), tokens.takeLast(2))
+        assertEquals(claims, claimsReceived.last())
+        val account = requireNotNull(db.dao().account(key))
+        assertEquals(claims, account.pendingClaims)
+        assertEquals(AccountState.SIGN_IN_NEEDED, account.state)
+        assertEquals(snapshot, db.dao().snapshot(key))
+    }
+
+    @Test fun unknownDefaultPreservesCachedDefaultAndSyncsGroupsAndEvents() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        for (missingId in listOf(false, true)) {
+            useDiscoveryGraph { path ->
+                when (path) {
+                    "/me/calendars" -> if (missingId) """{"value":[]}""" else """{"value":[{"id":"one"}]}"""
+                    "/me/calendar" -> {
+                        if (!missingId) code(403)
+                        """{"name":"No ID"}"""
+                    }
+                    "/me/calendarGroups" -> """{"value":[{"id":"g"}]}"""
+                    "/me/calendarGroups/g/calendars" -> """{"value":[{"id":"group","name":"Updated $missingId"}]}"""
+                    else -> """{"value":[]}"""
+                }
+            }
+            repo.refresh(key)
+            val account = requireNotNull(db.dao().account(key))
+            assertEquals(AccountState.SIGNED_IN, account.state)
+            assertTrue(account.discoveryReport.orEmpty().contains(if (missingId) "missing_id" else "HTTP 403"))
+            val rows = db.dao().snapshot(key)
+            assertEquals("one", rows.single { it.isDefault }.id)
+            assertEquals("Updated $missingId", rows.single { it.id == "group" }.name)
+            assertEquals("/me/calendars/one/calendarView", requests.last())
+        }
+    }
+
+    @Test fun overBudgetThrottleStopsGroupRequestsAndRetainsAllCachedCalendars() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        repo.select(key, "one", false)
+        db.dao().insertCalendars(listOf(CalendarRow(key, "team", "Team", null, false, false, false, groupId = "second")))
+        val cached = db.dao().snapshot(key)
+        val groups = "/me/calendarGroups"
+        for (path in listOf("/me/calendars", "/me/calendar", groups, "$groups/first/calendars")) {
+            for (status in listOf(429, 503)) {
+                useDiscoveryGraph { request ->
+                    when (request) {
+                        path -> {
+                            code(status).header("Retry-After", "31")
+                            "{}"
+                        }
+                        "/me/calendar" -> """{"id":"one","name":"Default"}"""
+                        groups -> """{"value":[{"id":"first"},{"id":"second"}]}"""
+                        else -> """{"value":[]}"""
+                    }
+                }
+                repo.refresh(key)
+                assertEquals("requests after $status on $path", emptyList<String>(),
+                    requests.dropWhile { it != path }.drop(1).filter { it.startsWith(groups) })
+                assertTrue(requireNotNull(db.dao().account(key)?.discoveryReport).contains("HTTP $status"))
+                assertEquals(cached, db.dao().snapshot(key))
+            }
+        }
+    }
+
+    @Test fun declinedScopesAreRecordedForInteractiveAndSilentFailures() = runBlocking {
+        val key = add("Lab")
+        val declined = MsalDeclinedScopeException(listOf("User.Read", "Calendars.ReadWrite"),
+            listOf("Calendars.ReadWrite.Shared"), AcquireTokenSilentParameters.Builder().build())
+        repo.signIn(key) { awaitInteractive { callback -> callback.onError(declined) } }
+        suspend fun assertDeclined() {
+            val account = requireNotNull(db.dao().account(key))
+            assertEquals("Calendars.ReadWrite, User.Read", account.grantedScopes)
+            assertNotEquals(AccountState.SIGNED_IN, account.state)
+            assertEquals(declined.errorCode, account.lastError)
+        }
+        assertDeclined()
+        assertNull(db.dao().account(key)?.msalId)
+        signIn(key)
+        val decliningAuth = object : AccountAuth by auth {
+            override suspend fun silent(account: Account, forceRefresh: Boolean): Access = throw declined
+        }
+        repo = CalendarRepository(db, decliningAuth, GraphClient(), clock)
+        repo.refresh(key)
+        assertDeclined()
+    }
+
     @Test fun groupOnlyCalendarRetainsSelectionAndFailedGroupReadKeepsSnapshot() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -358,6 +479,7 @@ class CalendarRepositoryTest {
                     server.enqueue(MockResponse.Builder().code(404).body("""{"error":{"code":"ErrorItemNotFound"}}""").build())
                 } else enqueue("""{"value":[{"id":"group-only","name":"$groupName","owner":{"address":"desk@lab.example"}}]}""")
                 enqueue("""{"value":[{"id":"healthy","name":"$healthyName"}]}""")
+                enqueue("""{"value":[]}""") // The default calendar is selected on discovery.
             }
             listing("Team", "Healthy")
             signIn(key)
@@ -372,7 +494,7 @@ class CalendarRepositoryTest {
             assertEquals("Renamed", calendar.name)
             assertEquals("team", calendar.groupId)
             assertEquals(List(2) { "/me/calendarGroups/team/calendars/group-only/calendarView" },
-                List(14) { server.takeRequest().url.encodedPath }.filter { it.endsWith("/calendarView") })
+                List(16) { server.takeRequest().url.encodedPath }.filter { it.endsWith("/group-only/calendarView") })
 
             listing(null, "Updated")
             enqueue("""{"value":[]}""")
@@ -403,6 +525,7 @@ class CalendarRepositoryTest {
             enqueue(default)
             enqueue("""{"value":[{"id":"g"}]}""")
             enqueue("""{"value":[{"id":"group","name":"Team"}]}""")
+            enqueue(empty) // Default calendarView.
             signIn(key)
             for (failed in listOf("primary", "groups")) {
                 profile()
@@ -415,15 +538,17 @@ class CalendarRepositoryTest {
                 index("primary")
                 enqueue(default)
                 index("groups")
+                enqueue(empty)
                 repo.refresh(key)
-                assertEquals(setOf("direct", "group"), repo.calendars(key).first().map { it.id }.toSet())
+                assertEquals(setOf("direct", "group", "default"), repo.calendars(key).first().map { it.id }.toSet())
             }
             profile()
             enqueue(empty)
             enqueue(default)
             enqueue(empty)
+            enqueue(empty)
             repo.refresh(key)
-            assertTrue(repo.calendars(key).first().isEmpty())
+            assertEquals("default", repo.calendars(key).first().single().id)
         }
     }
 

@@ -214,6 +214,7 @@ internal fun Diagnostics(accounts: List<Account>) {
             }
             if (report != null) {
                 ListingSummary("/me/calendars", report.primary)
+                report.defaultError?.let { Text("/me/calendar · $it") }
                 ListingSummary(stringResource(R.string.diag_groups), report.groups)
                 report.perGroup.values.forEachIndexed { index, count ->
                     ListingSummary(stringResource(R.string.diag_group, index + 1), count)

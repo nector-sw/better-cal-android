@@ -53,11 +53,13 @@ data class DiscoveryReport(
     val groups: ListingCount,
     val perGroup: Map<String, ListingCount>,
     val shared: Int = 0,
+    val defaultError: String? = null,
+    val throttled: Boolean = false,
 ) {
     val skipped get() = primary.skipped + groups.skipped + perGroup.values.sumOf { it.skipped }
 }
 
-data class CalendarListing(val calendars: List<GraphCalendar>, val defaultId: String, val report: DiscoveryReport)
+data class CalendarListing(val calendars: List<GraphCalendar>, val defaultId: String?, val report: DiscoveryReport)
 
 private fun JsonObject.stringField(key: String) =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
@@ -75,10 +77,16 @@ private val secondsPattern = Regex("[0-9]+")
 
 private class RetryBudget {
     private var remainingMs = 30_000L
+    var throttled = false
+        private set
 
     fun nextWait(failure: IOException, header: String?, attempt: Int): Long {
         val wait = retryDelay(header, attempt)
-        if (attempt == 3 || wait > remainingMs) throw failure
+        if (wait > remainingMs) {
+            if (header != null && failure is GraphFailure && failure.status in setOf(429, 503)) throttled = true
+            throw failure
+        }
+        if (attempt == 3) throw failure
         remainingMs -= wait
         return wait
     }
@@ -137,8 +145,17 @@ class GraphClient(
         fun listUrl(vararg path: String, select: String = fields) =
             endpoint("me", *path, fields = select).newBuilder().addQueryParameter("\$top", "100").build()
 
+        fun discoveryError(e: Exception): String = when (e) {
+            is CancellationException -> throw e
+            is GraphFailure -> {
+                if (e.status == 401) throw e
+                listOfNotNull("HTTP ${e.status}", e.errorCode).joinToString(" · ")
+            }
+            else -> e.javaClass.simpleName
+        }
+
         // Keep successfully read pages even if a later page is malformed or unreachable.
-        suspend fun collect(url: HttpUrl, isolate: Boolean = false, accept: (JsonElement) -> Boolean): ListingCount {
+        suspend fun collect(url: HttpUrl, accept: (JsonElement) -> Boolean): ListingCount {
             var count = 0
             var skipped = 0
             val error = try {
@@ -147,13 +164,8 @@ class GraphClient(
                     false
                 }
                 null
-            } catch (cancel: CancellationException) {
-                throw cancel
             } catch (e: Exception) {
-                if (e is GraphFailure) {
-                    if (!isolate && e.status == 401) throw e
-                    listOfNotNull("HTTP ${e.status}", e.errorCode).joinToString(" · ")
-                } else e.javaClass.simpleName
+                discoveryError(e)
             }
             return ListingCount(count, skipped, error)
         }
@@ -165,18 +177,31 @@ class GraphClient(
             return true
         }
         val primary = collect(listUrl("calendars")) { add(it) }
-        val defaultId = json.parseToJsonElement(get(endpoint("me", "calendar", fields = fields), token, budget))
-            .jsonObject.stringField("id") ?: throw IOException("Missing default calendar ID")
+        var defaultError: String? = null
+        val defaultCalendar = if (budget.throttled) null else try {
+            val body = get(endpoint("me", "calendar", fields = fields), token, budget)
+            val calendar = json.parseToJsonElement(body).calendar(null)
+            if (calendar == null) defaultError = "missing_id"
+            calendar
+        } catch (e: Exception) {
+            defaultError = discoveryError(e)
+            null
+        }
         val groupIds = linkedSetOf<String>()
-        val groups = collect(listUrl("calendarGroups", select = "id,name")) {
+        val groups = if (budget.throttled) ListingCount(0, error = "retry_after_budget_exceeded")
+        else collect(listUrl("calendarGroups", select = "id,name")) {
             val id = (it as? JsonObject)?.stringField("id") ?: return@collect false
             groupIds.add(id)
             true
         }
-        val perGroup = groupIds.associateWith { id ->
-            collect(listUrl("calendarGroups", id, "calendars"), isolate = true) { add(it, id) }
+        val perGroup = linkedMapOf<String, ListingCount>()
+        for (id in groupIds) {
+            if (budget.throttled) break
+            perGroup[id] = collect(listUrl("calendarGroups", id, "calendars")) { add(it, id) }
         }
-        return CalendarListing(calendars.values.toList(), defaultId, DiscoveryReport(primary, groups, perGroup))
+        defaultCalendar?.let { calendars.putIfAbsent(it.id, it) }
+        return CalendarListing(calendars.values.toList(), defaultCalendar?.id, DiscoveryReport(primary, groups, perGroup,
+            defaultError = defaultError, throttled = budget.throttled))
     }
 
     override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean,

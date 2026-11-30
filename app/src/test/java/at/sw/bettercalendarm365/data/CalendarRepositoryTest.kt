@@ -18,6 +18,10 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -51,6 +55,7 @@ class CalendarRepositoryTest {
     private val windows = mutableListOf<Pair<String, DateWindow>>()
     private var failingCalendar: String? = null
     private var unavailable = false
+    private var personClient: GraphClient? = null
     private var failFull = false
     private var calendarChallenge: String? = null
     private val claimsReceived = mutableListOf<String?>()
@@ -82,6 +87,7 @@ class CalendarRepositoryTest {
             override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean, include: (Event) -> Boolean): List<Event> {
                 if (calendar.isPerson && unavailable && allowSchedule) throw FreeBusyUnavailable()
                 windows.add(calendar.id to window)
+                if (calendar.isPerson) personClient?.let { return it.calendarView(token, calendar, window, allowSchedule, include) }
                 if (token == "cached") calendarChallenge?.let { throw GraphFailure(401, it) }
                 if (token == "fresh" && "bare" in rejected) throw GraphFailure(401)
                 if (failFull && window == DateWindow.full(LocalDate.now(clock), clock.zone)) throw IOException()
@@ -127,6 +133,36 @@ class CalendarRepositoryTest {
         unavailable = false
         repo.refresh(key)
         assertFalse(db.events().state(key, id)!!.freeBusyUnavailable)
+    }
+
+    @Test fun personScheduleErrorsRetryNearWindowAndPreserveCachedEvents() = runBlocking {
+        val key = add("Lab")
+        signIn(key)
+        val contact = Contact("desk@lab.example")
+        val id = personCalendar(key, contact).id
+        repo.addPerson(key, contact)
+        val previous = requireNotNull(db.events().state(key, id))
+        now = now.plus(Duration.ofDays(1))
+        val full = DateWindow.full(LocalDate.now(clock), clock.zone)
+        val near = DateWindow.near(LocalDate.now(clock), clock.zone)
+        val errors = ArrayDeque(listOf("5006", "ErrorServerBusy"))
+        personClient = GraphClient(http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val direct = request.method == "GET"
+            val payload = if (direct) "{}" else """{"value":[{"scheduleId":"desk@lab.example",
+                "error":{"responseCode":"${errors.removeFirst()}"}}]}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (direct) 403 else 200)
+                .message("fixture").body(payload.toResponseBody()).build()
+        }.build())
+        windows.clear()
+        repo.refresh(key)
+        assertEquals(listOf(full, near), windows.filter { it.first == id }.map { it.second })
+        assertEquals(previous.copy(lastError = "io_error"), db.events().state(key, id))
+        assertEquals(eventIds.toSet(), repo.entries(near).first().filter { it.event.calendarId == id }.map { it.event.eventId }.toSet())
+        personClient = null
+        repo.refresh(key)
+        assertEquals(full, windows.last { it.first == id }.second)
+        assertNull(db.events().state(key, id)!!.lastError)
     }
 
     @Test fun newSelectionsJoinFirstColumnAndMembershipOutlivesDiscoveryAndSignOut() = runBlocking {

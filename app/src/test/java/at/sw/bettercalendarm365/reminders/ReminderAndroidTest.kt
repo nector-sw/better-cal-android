@@ -114,23 +114,35 @@ class ReminderAndroidTest {
     @Test fun calendarCopiesProduceOneNotificationAndOpenThePreferredCalendar() = runBlocking {
         val manager = app.getSystemService(NotificationManager::class.java)!!
         shadowOf(manager).setNotificationsEnabled(true)
-        app.db.dao().insert(Account("acct", "Lab", "", "lab.example", state = AccountState.SIGNED_IN, msalId = "binding"))
+        for (id in listOf("acct", "second")) app.db.dao().insert(Account(id, id, "", "lab.example"))
         val own = CalendarRow("acct", "cal", "Own", null, true, true, true)
         app.db.dao().insertCalendars(listOf(own.copy(id = "a-delegate", name = "Delegate", isDefault = false,
-            hasExternalOwner = true), own))
+            hasExternalOwner = true), own, own.copy(accountKey = "second")))
         val now = System.currentTimeMillis()
         val due = event.copy(startUtcMillis = now + 14 * MINUTE, endUtcMillis = now + 74 * MINUTE)
         val rows = listOf(due.copy(iCalUId = "meeting", subject = "Own title"),
             due.copy(calendarId = "a-delegate", iCalUId = "meeting", subject = "Delegate title", eventId = "copy"),
-            due.copy(eventId = "legacy"), due.copy(calendarId = "a-delegate", eventId = "legacy-copy"),
+            due.copy(eventId = "legacy"), due.copy(accountId = "second", eventId = "legacy"),
             due.copy(eventId = "other", subject = "Own title", iCalUId = "different-meeting"),
             due.copy(eventId = "partial", subject = "Partial sync"),
             due.copy(calendarId = "a-delegate", eventId = "partial-copy", subject = "Partial sync", iCalUId = "known"))
         app.db.events().put(rows)
         reconcileReminders(app)
-        val targets = manager.activeNotifications.map { shadowOf(it.notification.contentIntent).savedIntent.eventAddress() }
-        assertEquals(listOf("event/id", "legacy", "other", "partial").map { listOf("acct", "cal", it) }.toSet(), targets.toSet())
-        assertEquals(4, targets.size)
+        fun targets() = manager.activeNotifications.associate {
+            it.tag to shadowOf(it.notification.contentIntent).savedIntent.eventAddress()
+        }
+        val expected = rows.filter { it.eventId != "copy" }.associate {
+            it.reminder(ZoneOffset.UTC)!!.key to listOf(it.accountId, it.calendarId, it.eventId)
+        }
+        assertEquals(expected, targets())
+
+        // Both notifications are already posted when sync identifies the preferred copy.
+        val partial = rows.single { it.eventId == "partial" }
+        val identified = partial.copy(iCalUId = "known")
+        app.db.events().put(listOf(identified))
+        reconcileReminders(app)
+        assertEquals(expected - partial.reminder(ZoneOffset.UTC)!!.key +
+            (identified.reminder(ZoneOffset.UTC)!!.key to listOf("acct", "cal", "partial")), targets())
     }
 
     @Test fun pointEventCanFireLateAndHasTimeToBeRead() = runBlocking {

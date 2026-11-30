@@ -105,9 +105,11 @@ internal suspend fun reconcileReminders(context: Context, action: String? = null
         if (plan.nextDeadline == null) alarms.cancel(wakeup) else alarms.arm(plan.nextDeadline, wakeup)
 
         snoozed.replaceTimes(snoozes)
-        for (active in posted) {
+        // When a row gains a UID, its old notification and a known copy may both be posted.
+        val retained = mutableSetOf<String>()
+        for (active in posted.sortedByDescending { it.tag == postedKeys[it.tag] }) {
             val reminder = current[postedKeys[active.tag]]
-            if (reminder == null || (reminder.key == actionKey && (action == DISMISS || canSnooze))) {
+            if (reminder == null || !retained.add(reminder.key) || (reminder.key == actionKey && (action == DISMISS || canSnooze))) {
                 manager.cancel(active.tag, active.id)
             } else {
                 val updated = reminderNotification(app, entries.getValue(reminder), reminder, millis, now.zone)

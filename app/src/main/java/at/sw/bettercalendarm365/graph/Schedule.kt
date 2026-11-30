@@ -1,11 +1,16 @@
 package at.sw.bettercalendarm365.graph
 
 import at.sw.bettercalendarm365.data.*
+import java.io.IOException
 import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.*
 
-internal class FreeBusyUnavailable : java.io.IOException()
+internal class FreeBusyUnavailable : IOException()
+
+// Exchange can return numeric or named free/busy response codes.
+private val unavailableSharingCodes = setOf("ErrorAccessDenied", "AccessDenied",
+    "ErrorNoFreeBusyAccess", "5037", "ErrorMailRecipientNotFound", "5009")
 
 internal fun scheduleRequest(addresses: List<String>, from: Instant, until: Instant): String {
     fun utc(time: Instant) = buildJsonObject {
@@ -27,7 +32,15 @@ internal fun parseSchedules(raw: String, addresses: List<String>, from: Instant,
         canonicalAddress(obj.getValue("scheduleId").jsonPrimitive.content) to obj
     }
     return addresses.map { address ->
-        val schedule = schedules[canonicalAddress(address)]?.takeIf { it["error"] == null || it["error"] == JsonNull }
+        val schedule = schedules[canonicalAddress(address)]
+        val error = schedule?.get("error")
+        if (error != null && error != JsonNull) {
+            val code = (error as? JsonObject)?.get("responseCode") as? JsonPrimitive
+            if (requireAvailability && code?.contentOrNull !in unavailableSharingCodes) {
+                throw IOException("getSchedule returned a recipient error")
+            }
+            return@map PersonSchedule(address, null)
+        }
         val items = schedule?.get("scheduleItems") as? JsonArray
         val view = (schedule?.get("availabilityView") as? JsonPrimitive)?.contentOrNull
         val blocks = if (items.isNullOrEmpty() && !view.isNullOrEmpty()) availabilityBlocks(view, from, until)
@@ -38,6 +51,7 @@ internal fun parseSchedules(raw: String, addresses: List<String>, from: Instant,
             if (status == "free") null else BusyBlock(eventInstant(item.getValue("start").jsonObject),
                 eventInstant(item.getValue("end").jsonObject), status)
         }
+        if (requireAvailability && !view.isNullOrEmpty() && blocks == null) throw IOException("Invalid availabilityView")
         PersonSchedule(address, blocks)
     }
 }

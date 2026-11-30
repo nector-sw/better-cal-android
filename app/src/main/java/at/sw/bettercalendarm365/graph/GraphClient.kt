@@ -130,15 +130,15 @@ class GraphClient(
             if (!calendar.isPerson || (failure.status !in setOf(403, 404) && failure.errorCode != "ErrorAccessDenied")) throw failure
             if (!allowSchedule) return emptyList()
             return scheduleEvents(calendar, window, statusLabel) { from, until ->
-                val schedule = try {
-                    val addresses = listOf(calendar.personAddress)
-                    parseSchedules(scheduleData(token, addresses, from, until), addresses, from, until,
-                        requireAvailability = true)
+                val addresses = listOf(calendar.personAddress)
+                val raw = try {
+                    scheduleData(token, addresses, from, until)
                 } catch (denied: GraphFailure) {
                     if (denied.status in setOf(403, 404)) throw FreeBusyUnavailable()
                     throw denied
                 }
-                schedule.singleOrNull()?.blocks ?: throw FreeBusyUnavailable()
+                parseSchedules(raw, addresses, from, until, requireAvailability = true).single().blocks
+                    ?: throw FreeBusyUnavailable()
             }.filter(include)
         }
     }

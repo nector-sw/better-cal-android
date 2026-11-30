@@ -45,6 +45,10 @@ class PersonScheduleTest {
         assertEquals(listOf("GET", "POST", "GET"), methods)
         payload = """{"value":[{"scheduleId":"${person.personAddress}","scheduleItems":[]}]}"""
         assertTrue(runCatching { client.calendarView("fixture", person, window) }.exceptionOrNull() is FreeBusyUnavailable)
+        for (code in listOf("ErrorAccessDenied", "ErrorNoFreeBusyAccess", "5037")) {
+            payload = """{"value":[{"scheduleId":"${person.personAddress}","error":{"responseCode":"$code"}}]}"""
+            assertTrue(code, runCatching { client.calendarView("fixture", person, window) }.exceptionOrNull() is FreeBusyUnavailable)
+        }
     }
 
     @Test fun directPersonUsesCalendarViewWithLiteralAtAndEncodedPlus() = runBlocking {
@@ -94,14 +98,18 @@ class PersonScheduleTest {
 
     @Test fun compactAvailabilityPreservesStatusRunsAndRejectsIncompleteWindows() {
         val from = Instant.EPOCH
-        fun blocks(view: String) = parseSchedules("""{"value":[{"scheduleId":"team@lab.example","availabilityView":"$view"}]}""",
-            listOf("team@lab.example"), from, from.plusSeconds(6 * 1800L)).single().blocks
+        fun blocks(view: String, requireAvailability: Boolean = false) =
+            parseSchedules("""{"value":[{"scheduleId":"team@lab.example","availabilityView":"$view"}]}""",
+                listOf("team@lab.example"), from, from.plusSeconds(6 * 1800L), requireAvailability).single().blocks
         val actual = blocks("012234")!!
         assertEquals(listOf("tentative", "busy", "oof", "workingElsewhere"), actual.map { it.status })
         assertEquals(BusyBlock(from.plusSeconds(3600), from.plusSeconds(7200), "busy"), actual[1])
         assertTrue(blocks("000000")!!.isEmpty())
-        assertNull(blocks("0"))
-        assertNull(blocks("000?00"))
+        for (invalid in listOf("0", "000?00")) {
+            assertNull(blocks(invalid))
+            val failure = assertThrows(java.io.IOException::class.java) { blocks(invalid, requireAvailability = true) }
+            assertFalse(failure is FreeBusyUnavailable)
+        }
     }
 
     @Test fun missingAndDeniedRecipientsAreUnknown() {

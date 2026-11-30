@@ -120,30 +120,20 @@ interface EventDao {
     @Query("""WITH eligible AS (
         SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay,
             allDayStartDate, allDayEndDate, subject, location, joinUrl, c.name AS calendarName,
-            iCalUId, c.hasExternalOwner, c.isDefault, trim(coalesce(c.ownerAddress,'')) != '' AS knownOwner,
-            CASE WHEN isAllDay THEN allDayStartDate ELSE startUtcMillis END AS meetingStart
+            iCalUId, c.hasExternalOwner, c.isDefault, trim(coalesce(c.ownerAddress,'')) != '' AS knownOwner
         """ + SELECTED + """NOT c.isPerson AND NOT e.isFreeBusy AND (c.canEdit OR (NOT c.hasExternalOwner AND
             (c.isDefault OR trim(coalesce(c.ownerAddress,'')) != ''))) AND reminder >= 0
             AND NOT isCancelled AND responseStatus != 'declined'
             AND ((isAllDay AND allDayEndDate > :today) OR (NOT isAllDay AND
                 (endUtcMillis > :now OR (startUtcMillis = endUtcMillis AND reminder = 0 AND startUtcMillis >= :graceStart))))
-        ), known AS (
-            SELECT subject, meetingStart, min(iCalUId) AS uid FROM eligible
-            WHERE iCalUId IS NOT NULL GROUP BY subject, meetingStart
-            HAVING min(iCalUId) = max(iCalUId)
-        ), identified AS (
-            SELECT eligible.*, coalesce(iCalUId, uid) AS meetingUid
-            FROM eligible LEFT JOIN known USING (subject, meetingStart)
         ), ranked AS (
-            SELECT *, dense_rank() OVER (PARTITION BY meetingUid,
-                CASE WHEN meetingUid IS NULL THEN subject END,
-                CASE WHEN meetingUid IS NULL THEN meetingStart END
+            SELECT *, dense_rank() OVER (PARTITION BY iCalUId
                 ORDER BY hasExternalOwner, isDefault DESC, knownOwner DESC, accountId, calendarId) AS preference
-            FROM identified
+            FROM eligible
         )
         SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay,
-            allDayStartDate, allDayEndDate, subject, location, joinUrl, calendarName, meetingUid AS iCalUId
-        FROM ranked WHERE preference = 1 AND ((isAllDay AND allDayStartDate <=
+            allDayStartDate, allDayEndDate, subject, location, joinUrl, calendarName, iCalUId
+        FROM ranked WHERE (iCalUId IS NULL OR preference = 1) AND ((isAllDay AND allDayStartDate <=
             date((:horizon + reminder * 60000) / 1000, 'unixepoch', 'localtime'))
             OR (NOT isAllDay AND startUtcMillis - reminder * 60000 <= :horizon))""")
     suspend fun reminders(today: String, now: Long, horizon: Long, graceStart: Long): List<ReminderRow>

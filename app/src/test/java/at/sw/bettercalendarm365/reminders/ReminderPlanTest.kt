@@ -18,7 +18,7 @@ class ReminderPlanTest {
                 reminder = 18 * 60)
             assertEquals(LocalDateTime.parse("2026-05-11T06:00").atZone(zone).toInstant().toEpochMilli(),
                 allDay.reminder(zone)!!.due)
-            assertEquals(allDay.reminder(ZoneOffset.UTC)!!.key, allDay.reminder(zone)!!.key)
+            assertEquals(allDay.reminder(ZoneOffset.UTC)!!.occurrence, allDay.reminder(zone)!!.occurrence)
         }
         for (skip in listOf(timed.copy(reminder = null), timed.copy(responseStatus = "declined"),
             timed.copy(isCancelled = true), timed.copy(reminder = -1))) {
@@ -33,6 +33,17 @@ class ReminderPlanTest {
         assertEquals(start + 1, plan(start).nextDeadline)
         assertEquals(many.take(20), plan(start + 20).deliver)
         assertEquals(start + 21, plan(start + 20).nextDeadline)
+    }
+
+    @Test fun movedMeetingRemindsAtItsNewDueEvenIfTheOldReminderWasFiredOrSnoozed() {
+        val shift = 4 * 60 * MINUTE
+        val moved = timed.copy(startUtcMillis = start + shift, endUtcMillis = timed.endUtcMillis + shift)
+            .reminder(ZoneOffset.UTC)!!
+        for (snoozes in listOf(emptyMap(), mapOf(reminder.key to reminder.due + 5 * MINUTE))) {
+            val fired = setOf(reminder.key)
+            assertEquals(ReminderPlan(moved.due, emptyList()), planReminders(listOf(moved), reminder.due, fired, snoozes))
+            assertEquals(listOf(moved), planReminders(listOf(moved), moved.due, fired, snoozes).deliver)
+        }
     }
 
     @Test fun catchUpOnceThroughRebootsAndSnooze() {

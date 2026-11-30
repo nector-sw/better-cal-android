@@ -211,7 +211,7 @@ class CalendarRepositoryTest {
         for (calendar in remote) {
             repo.select(key, calendar.id, true)
             db.events().put(listOf(Event(key, calendar.id, "reminder", now.toEpochMilli(), now.plusSeconds(60).toEpochMilli(),
-                reminder = 0)))
+                subject = calendar.name, reminder = 0)))
         }
         repo.addPerson(key, Contact("desk@lab.example"))
         db.events().put(listOf(Event(key, "person:desk@lab.example", "person", clock.millis(), clock.millis()+1, reminder = 0),

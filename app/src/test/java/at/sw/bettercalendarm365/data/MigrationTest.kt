@@ -87,13 +87,30 @@ class MigrationTest {
         }
     }
 
+    @Test fun cachedReminderWithoutUidSurvivesUpgrade() {
+        val name = "reminder-uid-upgrade"
+        helper.createDatabase(name, 6).use { db ->
+            db.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGN_IN_NEEDED')")
+            db.execSQL("INSERT INTO calendars(accountKey,id,name,canEdit,isDefault,selected) VALUES ('a','c','Team',1,1,1)")
+            db.execSQL("""INSERT INTO events VALUES ('a','c','e',1,2,'Plan',NULL,NULL,0,NULL,NULL,'','','','[]','','','',0,0,NULL,NULL,'[]','',NULL,NULL,'','',1,15,NULL,0,0)""")
+        }
+        helper.runMigrationsAndValidate(name, 7, true).use { db ->
+            db.query("SELECT subject, reminder, iCalUId FROM events").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Plan", it.getString(0))
+                assertEquals(15, it.getInt(1))
+                assertTrue(it.isNull(2))
+            }
+        }
+    }
+
     @Test fun versionOneSelectionAndLoginSurviveUpgrade() {
         val name = "upgrade-test"
         helper.createDatabase(name, 1).use {
             it.execSQL("INSERT INTO accounts (key,label,clientId,tenant,state) VALUES ('a','Lab','','lab.example','SIGNED_IN')")
             it.execSQL("INSERT INTO calendars VALUES ('a','c','Team',NULL,0,1,1)")
         }
-        helper.runMigrationsAndValidate(name, 6, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).use { db ->
+        helper.runMigrationsAndValidate(name, 7, true, MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).use { db ->
             db.query("SELECT selected, pendingClaims, groupId FROM calendars JOIN accounts ON key=accountKey").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))

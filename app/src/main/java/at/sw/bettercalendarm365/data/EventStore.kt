@@ -31,6 +31,7 @@ data class Event(
     val isOrganizer: Boolean? = null, val reminder: Int? = null, val recurrence: String? = null,
     @ColumnInfo(defaultValue = "0") val hasMeetingLink: Boolean = false,
     @ColumnInfo(defaultValue = "0") val isFreeBusy: Boolean = false,
+    val iCalUId: String? = null,
 ) : java.io.Serializable {
     fun forCache(): Event {
         if (bodyText.length <= 20_000) return this
@@ -94,17 +95,15 @@ private const val SELECTED = """ FROM events e JOIN calendars c ON c.accountKey=
  JOIN accounts a ON a.key=e.accountId WHERE c.selected AND """
 
 private const val ENTRIES = "SELECT e.*, c.name AS calendarName, c.color, a.label AS accountLabel" + SELECTED
-private const val SIGNED_IN = "a.state != 'SIGN_IN_NEEDED' AND a.msalId IS NOT NULL AND "
-private const val ACTIVE = ENTRIES + SIGNED_IN
 
 data class ReminderRow(
     val accountId: String, val calendarId: String, val eventId: String,
     val startUtcMillis: Long, val endUtcMillis: Long, val reminder: Int,
     val isAllDay: Boolean, val allDayStartDate: String?, val allDayEndDate: String?,
-    val subject: String, val location: String, val joinUrl: String?, val calendarName: String,
+    val subject: String, val location: String, val joinUrl: String?, val calendarName: String, val iCalUId: String?,
 ) {
     fun entry() = Entry(Event(accountId, calendarId, eventId, startUtcMillis, endUtcMillis,
-        subject = subject, location = location, joinUrl = joinUrl, reminder = reminder,
+        subject = subject, iCalUId = iCalUId, location = location, joinUrl = joinUrl, reminder = reminder,
         isAllDay = isAllDay, allDayStartDate = allDayStartDate, allDayEndDate = allDayEndDate), calendarName, null, "")
 }
 
@@ -117,22 +116,43 @@ interface EventDao {
     @Query("DELETE FROM events WHERE accountId=:key AND calendarId=:calendar AND (eventId=:id OR seriesMasterId=:id)")
     suspend fun removeEvent(key: String, calendar: String, id: String)
 
-    @Query("SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay, " +
-        "allDayStartDate, allDayEndDate, subject, location, joinUrl, c.name AS calendarName" + SELECTED + SIGNED_IN +
-        "NOT c.isPerson AND NOT e.isFreeBusy AND (c.canEdit OR (NOT c.hasExternalOwner AND " +
-        "(c.isDefault OR trim(coalesce(c.ownerAddress,'')) != ''))) AND reminder >= 0 AND " +
-        "NOT isCancelled AND responseStatus != 'declined' AND " +
-        "((isAllDay AND allDayEndDate > :today AND allDayStartDate <= date((:horizon + reminder * 60000) / 1000, " +
-        "'unixepoch', 'localtime')) OR (NOT isAllDay AND " +
-        "(endUtcMillis > :now OR (startUtcMillis = endUtcMillis AND reminder = 0 AND startUtcMillis >= :graceStart)) " +
-        "AND startUtcMillis - reminder * 60000 <= :horizon))")
+    // Pick the calendar before applying the alarm horizon. Copies may have different reminder offsets.
+    @Query("""WITH eligible AS (
+        SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay,
+            allDayStartDate, allDayEndDate, subject, location, joinUrl, c.name AS calendarName,
+            iCalUId, c.hasExternalOwner, c.isDefault, trim(coalesce(c.ownerAddress,'')) != '' AS knownOwner,
+            CASE WHEN isAllDay THEN allDayStartDate ELSE startUtcMillis END AS meetingStart
+        """ + SELECTED + """NOT c.isPerson AND NOT e.isFreeBusy AND (c.canEdit OR (NOT c.hasExternalOwner AND
+            (c.isDefault OR trim(coalesce(c.ownerAddress,'')) != ''))) AND reminder >= 0
+            AND NOT isCancelled AND responseStatus != 'declined'
+            AND ((isAllDay AND allDayEndDate > :today) OR (NOT isAllDay AND
+                (endUtcMillis > :now OR (startUtcMillis = endUtcMillis AND reminder = 0 AND startUtcMillis >= :graceStart))))
+        ), known AS (
+            SELECT subject, meetingStart, min(iCalUId) AS uid FROM eligible
+            WHERE iCalUId IS NOT NULL GROUP BY subject, meetingStart
+            HAVING min(iCalUId) = max(iCalUId)
+        ), identified AS (
+            SELECT eligible.*, coalesce(iCalUId, uid) AS meetingUid
+            FROM eligible LEFT JOIN known USING (subject, meetingStart)
+        ), ranked AS (
+            SELECT *, dense_rank() OVER (PARTITION BY meetingUid,
+                CASE WHEN meetingUid IS NULL THEN subject END,
+                CASE WHEN meetingUid IS NULL THEN meetingStart END
+                ORDER BY hasExternalOwner, isDefault DESC, knownOwner DESC, accountId, calendarId) AS preference
+            FROM identified
+        )
+        SELECT accountId, calendarId, eventId, startUtcMillis, endUtcMillis, reminder, isAllDay,
+            allDayStartDate, allDayEndDate, subject, location, joinUrl, calendarName, meetingUid AS iCalUId
+        FROM ranked WHERE preference = 1 AND ((isAllDay AND allDayStartDate <=
+            date((:horizon + reminder * 60000) / 1000, 'unixepoch', 'localtime'))
+            OR (NOT isAllDay AND startUtcMillis - reminder * 60000 <= :horizon))""")
     suspend fun reminders(today: String, now: Long, horizon: Long, graceStart: Long): List<ReminderRow>
 
-    @Query(ACTIVE + "e.accountId=:account AND e.calendarId=:calendar AND e.eventId=:event")
+    @Query(ENTRIES + "e.accountId=:account AND e.calendarId=:calendar AND e.eventId=:event")
     fun detail(account: String, calendar: String, event: String): Flow<Entry?>
 
     // The widget uses the device zone. Limit before materializing event bodies and attendees.
-    @Query(ACTIVE + "NOT e.isFreeBusy AND " + OVERLAP + " ORDER BY max(:first, CASE WHEN isAllDay THEN allDayStartDate ELSE " +
+    @Query(ENTRIES + "NOT e.isFreeBusy AND " + OVERLAP + " ORDER BY max(:first, CASE WHEN isAllDay THEN allDayStartDate ELSE " +
         "date(startUtcMillis / 1000.0, 'unixepoch', 'localtime') END), isAllDay DESC, startUtcMillis, subject, " +
         "accountId, calendarId, eventId LIMIT :limit")
     fun agenda(first: String, until: String, start: Long, end: Long, limit: Int): Flow<List<Entry>>

@@ -7,7 +7,7 @@ import java.time.*
 import java.util.Base64
 import kotlinx.serialization.json.*
 
-internal const val EVENT_FIELDS = "id,seriesMasterId,type,subject,start,end,isAllDay,originalStartTimeZone," +
+internal const val EVENT_FIELDS = "id,iCalUId,seriesMasterId,type,subject,start,end,isAllDay,originalStartTimeZone," +
     "originalEndTimeZone,location,organizer,attendees,responseStatus,showAs,sensitivity,isCancelled," +
     "isOrganizer,isReminderOn,reminderMinutesBeforeStart,recurrence,isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,categories,body,lastModifiedDateTime,changeKey"
 
@@ -73,7 +73,7 @@ internal fun JsonObject.toEvent(accountId: String, calendarId: String, fullBody:
     return Event(
         accountId = accountId, calendarId = calendarId, eventId = getValue("id").jsonPrimitive.content,
         startUtcMillis = from.toEpochMilli(), endUtcMillis = to.toEpochMilli(),
-        seriesMasterId = str("seriesMasterId"), type = str("type"), subject = subject,
+        iCalUId = str("iCalUId")?.takeIf(String::isNotBlank), seriesMasterId = str("seriesMasterId"), type = str("type"), subject = subject,
         isAllDay = allDay, isOrganizer = str("isOrganizer")?.toBoolean(),
         reminder = if (str("isReminderOn").toBoolean()) str("reminderMinutesBeforeStart")?.toIntOrNull() ?: 15 else null,
         recurrence = obj("recurrence")?.toString(),

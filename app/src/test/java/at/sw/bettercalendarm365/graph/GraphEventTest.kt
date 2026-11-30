@@ -35,12 +35,13 @@ class GraphEventTest {
             "2026-03-28T23:00:00Z" to "2026-03-29T22:00:00Z",
             "2026-03-29T00:00:00+01:00" to "2026-03-30T00:00:00+02:00",
         )) {
-            val event = Json.parseToJsonElement("""{"id":"day","isAllDay":true,
+            val event = Json.parseToJsonElement("""{"id":"day","iCalUId":"meeting","isAllDay":true,
                 "isReminderOn":true,"reminderMinutesBeforeStart":1080,"originalStartTimeZone":"W. Europe Standard Time","start":{"dateTime":"$start","timeZone":"UTC"},
                 "end":{"dateTime":"$end","timeZone":"UTC"},"onlineMeeting":{"joinUrl":"https://meet.example/session"},
                 "onlineMeetingUrl":"https://meet.example/legacy"}""").jsonObject.toEvent("a","c")
+            assertEquals("meeting", event.iCalUId)
             assertEquals(1080, event.reminder)
-            assertTrue(EVENT_FIELDS.split(',').containsAll(listOf("isReminderOn", "reminderMinutesBeforeStart")))
+            assertTrue(EVENT_FIELDS.split(',').containsAll(listOf("iCalUId", "isReminderOn", "reminderMinutesBeforeStart")))
             assertEquals("https://meet.example/session", event.joinUrl)
             for (zone in listOf("Europe/Vienna", "America/Los_Angeles").map(ZoneId::of)) {
                 assertEquals(LocalDate.parse("2026-03-29"), event.start(zone).toLocalDate())

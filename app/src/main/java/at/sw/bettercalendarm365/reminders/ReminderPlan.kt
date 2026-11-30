@@ -16,15 +16,16 @@ internal fun Event.occurrenceKey(): String {
         .joinToString(".") { encoder.encodeToString(it.toByteArray(Charsets.UTF_8)) }
 }
 
-internal data class Reminder(val occurrence: String, val offset: Int, val due: Long, val end: Long) {
-    val key = "$occurrence:$offset"
+internal data class Reminder(val occurrence: String, val offset: Int, val due: Long, val end: Long,
+    val iCalUId: String? = null) {
+    val key = "${iCalUId?.let { "uid:$it" } ?: occurrence}:$offset:$due"
 }
 
 internal fun Event.reminder(zone: ZoneId): Reminder? {
     val offset = reminder ?: return null
     if (isCancelled || isFreeBusy || responseStatus == "declined" || offset < 0) return null
     val due = start(zone).toInstant().toEpochMilli() - offset * MINUTE
-    return Reminder(occurrenceKey(), offset, due, end(zone).toInstant().toEpochMilli())
+    return Reminder(occurrenceKey(), offset, due, end(zone).toInstant().toEpochMilli(), iCalUId)
 }
 
 internal data class ReminderPlan(val nextDeadline: Long?, val deliver: List<Reminder>)

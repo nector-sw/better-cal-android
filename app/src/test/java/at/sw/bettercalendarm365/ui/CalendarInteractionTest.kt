@@ -82,9 +82,12 @@ class CalendarInteractionTest {
     }
 
     @OptIn(ExperimentalTestApi::class)
-    @Test fun monthDrillDownAndSettingsReturnToThePreviousDateAndView() {
+    @Test fun pagedMonthDrillDownAndSettingsReturnToThePreviousDateAndView() {
         val app = RuntimeEnvironment.getApplication() as CalendarApplication
         val db = Room.inMemoryDatabaseBuilder(app, CalendarDatabase::class.java).build()
+        val settings = app.getSharedPreferences("ui_settings", Context.MODE_PRIVATE)
+        val previous = settings.all["continuous_month"] as? Boolean
+        settings.edit().putBoolean("continuous_month", false).commit()
         try {
             val repo = CalendarRepository(db, app.auth, GraphClient())
             val actions = AccountActions()
@@ -108,7 +111,12 @@ class CalendarInteractionTest {
             compose.runOnIdle { dispatcher.onBackPressed() }
             compose.onNodeWithText("Month").assertIsSelected()
             compose.onNodeWithText(date.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.US))).assertIsDisplayed()
-        } finally { db.close() }
+        } finally {
+            val edit = settings.edit()
+            if (previous == null) edit.remove("continuous_month") else edit.putBoolean("continuous_month", previous)
+            edit.commit()
+            db.close()
+        }
     }
 
     @OptIn(ExperimentalTestApi::class)

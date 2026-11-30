@@ -5,6 +5,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
 import at.sw.bettercalendarm365.data.*
@@ -48,6 +53,15 @@ class CalendarScreenshotTest {
 
     @Composable private fun Screen(screen: String) {
         when (screen) {
+            "month", "month-paged" -> {
+                val clock = MonthFixture.now
+                val anchor = if (screen == "month-paged") MonthFixture.first.plusDays(1) else MonthFixture.first
+                var heading by remember { mutableStateOf(YearMonth.from(anchor)) }
+                CalendarFrame(CalendarView.Month, heading.atDay(1), clock, true, "30.11.2026 10:10", false, false,
+                    {}, {}, {}, {}, {}, {}, {}, columnBar = { ColumnBar(emptyList(), emptyList(), null, false, {}, {}, {}) }) {
+                    MonthView(MonthFixture.rows, anchor, clock, continuous = screen == "month", onVisibleMonth = { heading = it }) {}
+                }
+            }
             "new-event", "teams-event" -> {
                 val calendar = CalendarRow("lab", "c", "Projektteam", null, true, true, true)
                 val draft = EventDraft(now.toLocalDateTime(), teams = true)
@@ -82,6 +96,9 @@ class CalendarScreenshotTest {
 
     private fun capture(screen: String, dark: Boolean) {
         compose.setContent { CalendarTheme(dark = dark, dynamic = false) { Surface(Modifier.fillMaxSize()) { Screen(screen) } } }
+        if (screen == "month") compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipe(center, center - Offset(0f, 29f), durationMillis = 600)
+        }
         val mode = if (dark) "dark" else "light"
         (if (screen in listOf("confirmation", "series")) compose.onNode(isDialog()) else compose.onRoot()).captureRoboImage("$screen-de-$mode.png")
     }
@@ -102,6 +119,8 @@ class CalendarScreenshotTest {
     @Test fun weekDark() = capture("week", true)
     @Test fun monthLight() = capture("month", false)
     @Test fun monthDark() = capture("month", true)
+    @Test fun monthPagedLight() = capture("month-paged", false)
+    @Test fun monthPagedDark() = capture("month-paged", true)
     @Test fun detailLight() = capture("detail", false)
     @Test fun detailDark() = capture("detail", true)
     @Test fun searchLight() = capture("search", false)

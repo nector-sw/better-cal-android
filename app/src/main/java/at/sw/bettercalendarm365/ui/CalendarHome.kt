@@ -73,14 +73,22 @@ private data class Destination(
         if (previous >= 0) stack = ArrayList(stack.take(previous + 1))
         else push(current.copy(search = true, extendedHit = null))
     }
+    var monthJump by rememberSaveable { mutableIntStateOf(0) }
     fun setDay(date: LocalDate) {
+        if (view == CalendarView.Month) monthJump++
         stack = ArrayList(stack.dropLast(1) + current.copy(day = date.toEpochDay().takeUnless { date == today }))
     }
     val anchor = LocalDate.ofEpochDay(day)
     var limit by rememberSaveable(day) { mutableIntStateOf(30) }
     val full = DateWindow.full(today, now.zone)
+    val continuousMonth = continuousMonthSetting()
+    val anchorWeek = weekStart(anchor, locale)
+    var monthRange by rememberSaveable(anchorWeek, continuousMonth) {
+        mutableStateOf(anchorWeek.minusWeeks(1) to anchorWeek.plusWeeks(5))
+    }
+    var visibleMonth by rememberSaveable(anchor) { mutableStateOf(YearMonth.from(anchor)) }
     val first = when (view) {
-        CalendarView.Month -> weekStart(anchor.withDayOfMonth(1), locale)
+        CalendarView.Month -> if (continuousMonth) monthRange.first.minusWeeks(6) else weekStart(anchor.withDayOfMonth(1), locale)
         CalendarView.Week -> weekStart(anchor, locale)
         else -> anchor
     }
@@ -88,7 +96,7 @@ private data class Destination(
         CalendarView.Agenda -> minOf(anchor.plusDays(limit.toLong()), full.until).coerceAtLeast(anchor.plusDays(1))
         CalendarView.Day -> first.plusDays(1)
         CalendarView.Week -> first.plusDays(7)
-        CalendarView.Month -> first.plusDays(42)
+        CalendarView.Month -> if (continuousMonth) monthRange.second.plusWeeks(6) else first.plusDays(42)
     }
     val window = DateWindow(first, until, now.zone)
     val rows = key(day, view) {
@@ -116,6 +124,9 @@ private data class Destination(
     val columns = if (soleDefault != null) emptyList() else storedColumns
     var activeColumn by rememberSaveable { mutableStateOf<Long?>(null) }
     val visibleKeys = columnKeys(columns, activeColumn, selected)
+    if (view == CalendarView.Month && visible && !current.search && online) {
+        CacheMonthRange(repository, window, calendars.filter { it.accountKey to it.id in visibleKeys }, accounts, states)
+    }
     val scopedRows = rows?.filter { it.event.accountId to it.event.calendarId in visibleKeys }
     val signedOut = accounts.filter { it.msalId == null && it.state == AccountState.SIGN_IN_NEEDED }.map { it.key }.toSet()
     LaunchedEffect(signedOut) {
@@ -184,7 +195,7 @@ private data class Destination(
         fun move(direction: Long) {
             setDay(when (view) {
                 CalendarView.Week -> anchor.plusWeeks(direction)
-                CalendarView.Month -> anchor.plusMonths(direction)
+                CalendarView.Month -> if (continuousMonth) visibleMonth.plusMonths(direction).atDay(1) else anchor.plusMonths(direction)
                 else -> anchor.plusDays(direction)
             })
         }
@@ -192,7 +203,7 @@ private data class Destination(
             val local = Instant.ofEpochMilli(it).atZone(now.zone)
             dateLabel(local.toLocalDate(), locale) + " " + local.format(hourFormat)
         }
-        CalendarFrame(view, anchor, now, online, sync, states.any { it.lastError != null } || accounts.any { it.lastError != null },
+        CalendarFrame(view, if (view == CalendarView.Month && continuousMonth) visibleMonth.atDay(1) else anchor, now, online, sync, states.any { it.lastError != null } || accounts.any { it.lastError != null },
             busy, refresh, { next ->
                 if (next != view) push(Destination(next, if (next == CalendarView.Agenda) null else current.day))
                 else if (next == CalendarView.Agenda) setDay(today)
@@ -217,7 +228,9 @@ private data class Destination(
                 when (view) {
                     CalendarView.Agenda -> if (scopedRows != null) key(day) { AgendaView(scopedRows, window, { detail = it },
                         if (until < full.until) ({ limit += 30 }) else null, ::createDay) }
-                    CalendarView.Month -> MonthView(scopedRows.orEmpty(), anchor, now, ::createDay) { push(Destination(CalendarView.Day, it.toEpochDay())) }
+                    CalendarView.Month -> MonthView(scopedRows.orEmpty(), anchor, now, ::createDay,
+                        open = { detail = it }, continuous = continuousMonth, jumpTo = anchor, jumpRequest = monthJump,
+                        onVisibleMonth = { visibleMonth = it }, onVisibleRange = { from, end -> monthRange = from to end }) { push(Destination(CalendarView.Day, it.toEpochDay())) }
                     else -> {
                         if (extra != null && selected.any { (account, calendar) ->
                             states.none { it.accountId == account && it.calendarId == calendar && it.covers(anchor) }

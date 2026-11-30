@@ -60,7 +60,7 @@ internal fun PeopleCalendars(label: String, rows: List<CalendarRow>, add: () -> 
                     onValueChange = { select(row, it) }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(row.selected, null)
                     Spacer(Modifier.width(12.dp))
-                    Spacer(Modifier.width(4.dp).height(28.dp).background(tint(row.color)))
+                    Spacer(Modifier.width(4.dp).height(28.dp).background(tint(row)))
                     Column(Modifier.padding(start = 8.dp)) {
                         Text(row.name)
                         if (row.id in unavailable) Text(stringResource(R.string.free_busy_unavailable), style = MaterialTheme.typography.bodySmall)

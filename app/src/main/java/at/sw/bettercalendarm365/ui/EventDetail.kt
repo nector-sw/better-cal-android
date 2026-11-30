@@ -54,7 +54,7 @@ internal fun eventWhenText(event: Event, zone: ZoneId, locale: java.util.Locale)
         PageHeader(R.string.event_detail, back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Spacer(Modifier.width(4.dp).height(20.dp).background(tint(row.color)))
+                Spacer(Modifier.width(4.dp).height(20.dp).background(tint(row)))
                 Text(row.calendarName + " · " + row.accountLabel, style = MaterialTheme.typography.labelLarge)
             }
             Text(title(event), style = MaterialTheme.typography.headlineMedium)

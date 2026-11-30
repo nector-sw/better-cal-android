@@ -28,7 +28,7 @@ import at.sw.bettercalendarm365.R
 import at.sw.bettercalendarm365.data.*
 
 @Composable private fun CalendarDot(row: CalendarRow) {
-    Spacer(Modifier.size(9.dp).background(tint(row.color), CircleShape))
+    Spacer(Modifier.size(9.dp).background(tint(row), CircleShape))
 }
 
 @Composable internal fun ColumnBar(columns: List<ColumnSelection>, calendars: List<CalendarRow>, active: Long?,

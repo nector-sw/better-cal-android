@@ -28,6 +28,13 @@
     <string name="diag_upn">UPN · %1$s</string>
     <string name="diag_expiry">Token gültig bis · %1$s</string>
     <string name="diag_error">Letzter Fehler · %1$s</string>
+    <string name="diag_scopes">Erteilte Berechtigungen · %1$s</string>
+    <string name="diag_shared_scope_hint">Freigegebene Kalender brauchen die Berechtigung Calendars.ReadWrite.Shared in der App-Registrierung (Entra → API-Berechtigungen) und eine neue Anmeldung.</string>
+    <string name="diag_groups">Kalendergruppen</string>
+    <string name="diag_group">Gruppe %1$d</string>
+    <string name="diag_shared">Freigegebene Kalender (inklusive Cache) · %1$d</string>
+    <string name="diag_skipped">Übersprungene Einträge · %1$d</string>
+    <string name="diag_incomplete">Unvollständig</string>
   <string name="reminders">Erinnerungen</string>
   <string name="show_reminders">Erinnerungen anzeigen</string>
   <string name="reminder_in">in %1$d Min</string>

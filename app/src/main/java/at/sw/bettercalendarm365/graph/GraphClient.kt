@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
@@ -26,26 +27,49 @@ import okhttp3.Response
 @Serializable
 data class GraphUser(val id: String, val userPrincipalName: String, val displayName: String? = null, val mail: String? = null)
 
-@Serializable
 data class Owner(val name: String? = null, val address: String? = null)
 
-@Serializable
 data class GraphCalendar(
     val id: String,
     val name: String,
     val color: String? = null,
     val hexColor: String? = null,
     val canEdit: Boolean = false,
-    val isDefaultCalendar: Boolean = false,
     val owner: Owner? = null,
-    @kotlinx.serialization.Transient val groupId: String? = null,
+    val groupId: String? = null,
 )
 
 @Serializable
 private data class Page<T>(val value: List<T>, @SerialName("@odata.nextLink") val next: String? = null)
 
 @Serializable
-private data class CalendarGroup(val id: String)
+data class ListingCount(val count: Int, val skipped: Int = 0, val error: String? = null) {
+    val complete get() = skipped == 0 && error == null
+}
+
+@Serializable
+data class DiscoveryReport(
+    val primary: ListingCount,
+    val groups: ListingCount,
+    val perGroup: Map<String, ListingCount>,
+    val shared: Int = 0,
+) {
+    val skipped get() = primary.skipped + groups.skipped + perGroup.values.sumOf { it.skipped }
+}
+
+data class CalendarListing(val calendars: List<GraphCalendar>, val defaultId: String, val report: DiscoveryReport)
+
+private fun JsonObject.stringField(key: String) =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+private fun JsonElement.calendar(groupId: String?): GraphCalendar? {
+    val obj = this as? JsonObject ?: return null
+    val id = obj.stringField("id") ?: return null
+    val owner = obj["owner"] as? JsonObject
+    return GraphCalendar(id, obj.stringField("name") ?: id, obj.stringField("color"), obj.stringField("hexColor"),
+        (obj["canEdit"] as? JsonPrimitive)?.booleanOrNull == true,
+        owner?.let { Owner(it.stringField("name"), it.stringField("address")) }, groupId)
+}
 
 private val secondsPattern = Regex("[0-9]+")
 
@@ -71,7 +95,7 @@ interface CalendarService {
         include: (Event) -> Boolean = { true }): List<Event>
     suspend fun getSchedule(token: String, addresses: List<String>, from: Instant, until: Instant): List<PersonSchedule>
     suspend fun me(token: String): GraphUser
-    suspend fun calendars(token: String): List<GraphCalendar>
+    suspend fun calendars(token: String): CalendarListing
 }
 
 class GraphClient(
@@ -107,16 +131,52 @@ class GraphClient(
         get(endpoint("me", fields = "displayName,mail,userPrincipalName,id"), token, RetryBudget())
     )
 
-    override suspend fun calendars(token: String): List<GraphCalendar> {
-        val fields = "id,name,color,hexColor,canEdit,owner,isDefaultCalendar"
+    override suspend fun calendars(token: String): CalendarListing {
+        val fields = "id,name,color,hexColor,canEdit,owner"
         val budget = RetryBudget()
-        val calendars = pages<GraphCalendar, GraphCalendar>(endpoint("me", "calendars", fields = fields), token, budget) { it }
-        val groups = pages<CalendarGroup, String>(endpoint("me", "calendarGroups", fields = "id"), token, budget) { it.id }
-        for (group in groups.distinct()) {
-            val url = endpoint("me", "calendarGroups", group, "calendars", fields = fields)
-            calendars.addAll(pages<GraphCalendar, GraphCalendar>(url, token, budget) { it.copy(groupId = group) })
+        fun listUrl(vararg path: String, select: String = fields) =
+            endpoint("me", *path, fields = select).newBuilder().addQueryParameter("\$top", "100").build()
+
+        // Keep successfully read pages even if a later page is malformed or unreachable.
+        suspend fun collect(url: HttpUrl, isolate: Boolean = false, accept: (JsonElement) -> Boolean): ListingCount {
+            var count = 0
+            var skipped = 0
+            val error = try {
+                visitPages<JsonElement>(url, token, budget, events = false, maxPages = 50) { page ->
+                    for (entry in page) if (accept(entry)) count++ else skipped++
+                    false
+                }
+                null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                if (e is GraphFailure) {
+                    if (!isolate && e.status == 401) throw e
+                    listOfNotNull("HTTP ${e.status}", e.errorCode).joinToString(" · ")
+                } else e.javaClass.simpleName
+            }
+            return ListingCount(count, skipped, error)
         }
-        return calendars.distinctBy { it.id }
+
+        val calendars = linkedMapOf<String, GraphCalendar>()
+        fun add(entry: JsonElement, groupId: String? = null): Boolean {
+            val calendar = entry.calendar(groupId) ?: return false
+            calendars.putIfAbsent(calendar.id, calendar)
+            return true
+        }
+        val primary = collect(listUrl("calendars")) { add(it) }
+        val defaultId = json.parseToJsonElement(get(endpoint("me", "calendar", fields = fields), token, budget))
+            .jsonObject.stringField("id") ?: throw IOException("Missing default calendar ID")
+        val groupIds = linkedSetOf<String>()
+        val groups = collect(listUrl("calendarGroups", select = "id,name")) {
+            val id = (it as? JsonObject)?.stringField("id") ?: return@collect false
+            groupIds.add(id)
+            true
+        }
+        val perGroup = groupIds.associateWith { id ->
+            collect(listUrl("calendarGroups", id, "calendars"), isolate = true) { add(it, id) }
+        }
+        return CalendarListing(calendars.values.toList(), defaultId, DiscoveryReport(primary, groups, perGroup))
     }
 
     override suspend fun calendarView(token: String, calendar: CalendarRow, window: DateWindow, allowSchedule: Boolean,
@@ -209,19 +269,26 @@ class GraphClient(
 
     private suspend inline fun <reified T, R : Any> pages(first: HttpUrl, token: String, budget: RetryBudget,
         events: Boolean = false, firstMatch: Boolean = false, maxPages: Int = Int.MAX_VALUE, transform: (T) -> R?): MutableList<R> {
+        val result = mutableListOf<R>()
+        visitPages<T>(first, token, budget, events, maxPages) { page ->
+            page.mapNotNullTo(result, transform)
+            firstMatch && result.isNotEmpty()
+        }
+        return result
+    }
+
+    private suspend inline fun <reified T> visitPages(first: HttpUrl, token: String, budget: RetryBudget,
+        events: Boolean, maxPages: Int, consume: (List<T>) -> Boolean) {
         var url: HttpUrl? = first
         val seen = mutableSetOf<HttpUrl>()
-        val result = mutableListOf<R>()
         while (url != null) {
             if (url.scheme != base.scheme || url.host != base.host || url.port != base.port ||
                 !seen.add(url)) throw IOException("Invalid Graph pagination")
             if (seen.size > maxPages) throw IOException("Graph pagination limit reached")
             val page = json.decodeFromString<Page<T>>(get(url, token, budget, events))
-            page.value.mapNotNullTo(result, transform)
-            if (firstMatch && result.isNotEmpty()) return result
+            if (consume(page.value)) return
             url = page.next?.toHttpUrl()
         }
-        return result
     }
 
     private suspend fun get(url: HttpUrl, token: String, budget: RetryBudget, events: Boolean = false, originalBody: Boolean = false, body: String? = null): String {

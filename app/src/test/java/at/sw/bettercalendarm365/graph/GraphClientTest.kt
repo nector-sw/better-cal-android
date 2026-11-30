@@ -115,18 +115,26 @@ class GraphClientTest {
             assertEquals(GraphUser("u", "user@lab.example", "Test"), client.me("fixture"))
             val next = server.url("/v1.0/me/calendars?cursor=a%2Bb")
             server.enqueue(json("""{"value":[{"id":"one","name":"Team","color":"blue","hexColor":"#0000ff",
-                "owner":{"name":"Lab","address":"team@lab.example"},"canEdit":true,"isDefaultCalendar":true}],
+                "owner":{"name":"Lab","address":"team@lab.example"},"canEdit":true,"isDefaultCalendar":false}],
                 "@odata.nextLink":"$next"}"""))
             server.enqueue(json("""{"value":[{"id":"two","name":"Shared"}]}"""))
+            server.enqueue(json("""{"id":"one"}"""))
             server.enqueue(json("""{"value":[]}"""))
-            val calendars = client.calendars("fixture")
+            val listing = client.calendars("fixture")
+            assertEquals("one", listing.defaultId)
+            val calendars = listing.calendars
             assertEquals(listOf("one", "two"), calendars.map { it.id })
-            assertEquals(GraphCalendar("one", "Team", "blue", "#0000ff", true, true,
+            assertEquals(GraphCalendar("one", "Team", "blue", "#0000ff", true,
                 Owner("Lab", "team@lab.example")), calendars.first())
-            val requests = List(4) { server.takeRequest() }
+            val requests = List(5) { server.takeRequest() }
             assertTrue(requests.all { it.headers["Authorization"] == "Bearer fixture" })
-            assertEquals(listOf("/v1.0/me", "/v1.0/me/calendars", "/v1.0/me/calendars", "/v1.0/me/calendarGroups"), requests.map { it.url.encodedPath })
+            assertEquals(listOf("/v1.0/me", "/v1.0/me/calendars", "/v1.0/me/calendars", "/v1.0/me/calendar", "/v1.0/me/calendarGroups"), requests.map { it.url.encodedPath })
             assertEquals(next, requests[2].url)
+            val fields = "id,name,color,hexColor,canEdit,owner"
+            assertEquals(fields, requests[1].url.queryParameter("\$select"))
+            assertEquals(fields, requests[3].url.queryParameter("\$select"))
+            assertEquals("id,name", requests[4].url.queryParameter("\$select"))
+            for (i in listOf(1, 4)) assertEquals("100", requests[i].url.queryParameter("\$top"))
         }
     }
 
@@ -154,32 +162,42 @@ class GraphClientTest {
             val client = GraphClient(server.url("/")) { waits.add(it) }
             server.enqueue(MockResponse.Builder().code(503).build())
             server.enqueue(json("""{"value":[]}"""))
+            server.enqueue(json("""{"id":"default"}"""))
             server.enqueue(json("""{"value":[]}"""))
-            assertTrue(client.calendars("fixture").isEmpty())
+            assertTrue(client.calendars("fixture").calendars.isEmpty())
             server.enqueue(MockResponse.Builder().code(403).build())
             assertEquals(403, (runCatching { client.me("fixture") }.exceptionOrNull() as GraphFailure).status)
             assertEquals(listOf(1000L), waits)
         }
     }
 
-    @Test fun failedSecondPageDoesNotReturnPartialCalendars() = runBlocking {
+    @Test fun failedSecondPageRetainsPartialCalendarsAndMarksListingIncomplete() = runBlocking {
         MockWebServer().use { server ->
             server.start()
             val next = server.url("/page2")
             server.enqueue(json("""{"value":[{"id":"one","name":"Team"}],"@odata.nextLink":"$next"}"""))
             server.enqueue(MockResponse.Builder().code(403).build())
-            val failure = runCatching { GraphClient(server.url("/")).calendars("fixture") }.exceptionOrNull()
-            assertEquals(403, (failure as GraphFailure).status)
-            assertEquals(2, server.requestCount)
+            server.enqueue(json("""{"id":"one"}"""))
+            server.enqueue(json("""{"value":[]}"""))
+            val listing = GraphClient(server.url("/")).calendars("fixture")
+            assertEquals(listOf("one"), listing.calendars.map { it.id })
+            assertEquals(ListingCount(1, error = "HTTP 403"), listing.report.primary)
         }
     }
 
     @Test fun refusesForeignNextLinkBeforeSendingBearer() = runBlocking {
         MockWebServer().use { server ->
-            server.start()
-            server.enqueue(json("""{"value":[],"@odata.nextLink":"https://other.example/page"}"""))
-            assertTrue(runCatching { GraphClient(server.url("/")).calendars("fixture") }.exceptionOrNull() is IOException)
-            assertEquals(1, server.requestCount)
+            MockWebServer().use { other ->
+                server.start()
+                other.start()
+                other.enqueue(json("""{"value":[]}"""))
+                server.enqueue(json("""{"value":[],"@odata.nextLink":"${other.url("/page")}"}"""))
+                server.enqueue(json("""{"id":"default"}"""))
+                server.enqueue(json("""{"value":[]}"""))
+                assertFalse(GraphClient(server.url("/")).calendars("fixture").report.primary.complete)
+                assertEquals(0, other.requestCount)
+                assertEquals(3, server.requestCount)
+            }
         }
     }
 
@@ -189,17 +207,26 @@ class GraphClientTest {
             val moreGroups = server.url("/groups-next")
             val moreCalendars = server.url("/calendars-next")
             server.enqueue(json("""{"value":[{"id":"one","name":"Default"}]}"""))
+            server.enqueue(json("""{"id":"one"}"""))
             server.enqueue(json("""{"value":[{"id":"a/b"}],"@odata.nextLink":"$moreGroups"}"""))
             server.enqueue(json("""{"value":[{"id":"team"}]}"""))
             server.enqueue(json("""{"value":[{"id":"one","name":"Duplicate"}],"@odata.nextLink":"$moreCalendars"}"""))
             server.enqueue(json("""{"value":[{"id":"two","name":"Shared"}]}"""))
             server.enqueue(json("""{"value":[{"id":"three","name":"Team"}]}"""))
-            val calendars = GraphClient(server.url("/")).calendars("fixture")
+            val listing = GraphClient(server.url("/")).calendars("fixture")
+            val calendars = listing.calendars
             assertEquals(listOf("Default", "Shared", "Team"), calendars.map { it.name })
             assertEquals(listOf(null, "a/b", "team"), calendars.map { it.groupId })
-            assertEquals(listOf("/me/calendars", "/me/calendarGroups", "/groups-next",
+            assertEquals(DiscoveryReport(ListingCount(1), ListingCount(2),
+                mapOf("a/b" to ListingCount(2), "team" to ListingCount(1))), listing.report)
+            val requests = List(7) { server.takeRequest().url }
+            for (i in listOf(4, 6)) {
+                assertEquals("100", requests[i].queryParameter("\$top"))
+                assertEquals("id,name,color,hexColor,canEdit,owner", requests[i].queryParameter("\$select"))
+            }
+            assertEquals(listOf("/me/calendars", "/me/calendar", "/me/calendarGroups", "/groups-next",
                 "/me/calendarGroups/a%2Fb/calendars", "/calendars-next", "/me/calendarGroups/team/calendars"),
-                List(6) { server.takeRequest().url.encodedPath })
+                requests.map { it.encodedPath })
         }
     }
 
@@ -208,10 +235,11 @@ class GraphClientTest {
             server.start()
             val next = server.url("/page2")
             repeat(2) { server.enqueue(json("""{"value":[],"@odata.nextLink":"$next"}""")) }
-            server.enqueue(MockResponse.Builder().code(403).build())
-            val failure = runCatching { GraphClient(server.url("/")).calendars("fixture") }.exceptionOrNull()
-            assertTrue(failure is IOException)
-            assertEquals(2, server.requestCount)
+            server.enqueue(json("""{"id":"default"}"""))
+            server.enqueue(json("""{"value":[]}"""))
+            assertFalse(GraphClient(server.url("/")).calendars("fixture").report.primary.complete)
+            assertEquals(listOf("/me/calendars", "/page2", "/me/calendar", "/me/calendarGroups"),
+                List(4) { server.takeRequest().url.encodedPath })
         }
     }
 
@@ -220,14 +248,32 @@ class GraphClientTest {
             server.start()
             server.enqueue(MockResponse.Builder().code(429).addHeader("Retry-After", 25).build())
             server.enqueue(json("""{"value":[]}"""))
+            server.enqueue(json("""{"id":"default"}"""))
             server.enqueue(MockResponse.Builder().code(504).addHeader("Retry-After", 6).build())
             server.enqueue(json("""{"value":[]}"""))
             val waits = mutableListOf<Long>()
             val client = GraphClient(server.url("/")) { waits.add(it) }
-            val failure = runCatching { client.calendars("fixture") }.exceptionOrNull() as GraphFailure
-            assertEquals(504, failure.status)
+            val listing = client.calendars("fixture")
+            assertEquals("HTTP 504", listing.report.groups.error)
             assertEquals(listOf(25_000L), waits)
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun calendarParsingIsIsolatedPerEntry() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val invalid = listOf("null", "42", "[]", "{}", """{"id":null}""", """{"id":" "}""", """{"id":42}""")
+            val valid = listOf("""{"id":"a","color":"auto","owner":null,"unknown":1}""",
+                """{"id":"b","name":null,"canEdit":null,"owner":{"address":"other@team.example"}}""")
+            server.enqueue(json("""{"value":[${(invalid + valid).joinToString(",")}]}"""))
+            server.enqueue(json("""{"id":"a"}"""))
+            server.enqueue(json("""{"value":[]}"""))
+            val listing = GraphClient(server.url("/")).calendars("fixture")
+            assertEquals(listOf(GraphCalendar("a", "a", color = "auto"),
+                GraphCalendar("b", "b", owner = Owner(address = "other@team.example"))), listing.calendars)
+            assertEquals(ListingCount(2, skipped = invalid.size), listing.report.primary)
+            assertEquals(invalid.size, listing.report.skipped)
         }
     }
 

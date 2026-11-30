@@ -60,7 +60,7 @@ class CalendarRepositoryTest {
     private var calendarChallenge: String? = null
     private val claimsReceived = mutableListOf<String?>()
     private var failGraph = false
-    private var remote = listOf(GraphCalendar("one", "Default", isDefaultCalendar = true), GraphCalendar("two", "Team"))
+    private var remote = listOf(GraphCalendar("one", "Default"), GraphCalendar("two", "Team"))
 
     @Before fun setup() {
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), CalendarDatabase::class.java)
@@ -70,7 +70,8 @@ class CalendarRepositoryTest {
                 tokens.add(forceRefresh)
                 claimsReceived.add(account.pendingClaims)
                 if (needsUi || (forceRefresh && "ui" in rejected)) throw MsalUiRequiredException("no_tokens_found", "fixture")
-                return Access(if (forceRefresh) "fresh" else "cached", 12345L)
+                return Access(if (forceRefresh) "fresh" else "cached", 12345L,
+                    if (forceRefresh) listOf("Calendars.Read.Shared", "User.Read") else listOf("User.Read"))
             }
             override suspend fun signOut(account: Account) {
                 removed.add(account.msalId!!)
@@ -98,11 +99,11 @@ class CalendarRepositoryTest {
                 requests.add("me/$token")
                 return GraphUser("profile", "test@lab.example", "Test")
             }
-            override suspend fun calendars(token: String): List<GraphCalendar> {
+            override suspend fun calendars(token: String): CalendarListing {
                 requests.add("calendars/$token")
                 if (token in rejected) throw GraphFailure(401)
                 if (failGraph) throw IOException("private response detail")
-                return remote
+                return CalendarListing(remote, "one", DiscoveryReport(ListingCount(remote.size), ListingCount(0), emptyMap()))
             }
         }, clock)
     }
@@ -222,7 +223,7 @@ class CalendarRepositoryTest {
         assertEquals(AccountState.SIGNED_IN, db.dao().account(one)?.state)
         assertEquals("test@lab.example", db.dao().account(one)?.upn)
         repo.select(one, "one", false)
-        remote = listOf(GraphCalendar("one", "Renamed", isDefaultCalendar = true))
+        remote = listOf(GraphCalendar("one", "Renamed"))
         repo.refresh(one)
         val row = repo.calendars(one).first().single()
         assertEquals("Renamed", row.name)
@@ -269,6 +270,25 @@ class CalendarRepositoryTest {
         assertEquals(setOf("early", "tomorrow"), rows.map { it.eventId }.toSet())
     }
 
+    @Test fun scopesTrackInteractiveSilentAndRefreshedTokensEvenWhenGraphFails() = runBlocking {
+        val key = add("Lab")
+        suspend fun scopes() = db.dao().account(key)?.grantedScopes
+        needsUi = true
+        repo.signIn(key) { Identity("identity", "test@lab.example", 1000L, listOf("Calendars.ReadWrite.Shared")) }
+        assertEquals("Calendars.ReadWrite.Shared", scopes())
+        needsUi = false
+        failGraph = true
+        repo.refresh(key)
+        assertEquals("User.Read", scopes())
+        failGraph = false
+        rejected.add("cached")
+        repo.refresh(key)
+        assertEquals("Calendars.Read.Shared, User.Read", scopes())
+        repo.signOut(key)
+        assertNull(scopes())
+        assertNull(db.dao().account(key)?.discoveryReport)
+    }
+
     @Test fun failedSyncKeepsSnapshotAndSignOutKeepsLoginHint() = runBlocking {
         val key = add("Test")
         assertEquals(AccountState.SIGN_IN_NEEDED, db.dao().account(key)?.state)
@@ -297,32 +317,82 @@ class CalendarRepositoryTest {
             server.start()
             repo = CalendarRepository(db, auth, GraphClient(server.url("/")))
             val key = add("One")
-            fun enqueueListing(groupCalendars: MockResponse) {
-                for (json in listOf("""{"id":"user","userPrincipalName":"user@lab.example"}""",
-                    """{"value":[]}""", """{"value":[{"id":"team"}]}""")) {
-                    server.enqueue(MockResponse.Builder().body(json).build())
-                }
-                server.enqueue(groupCalendars)
+            fun enqueue(json: String) = server.enqueue(MockResponse.Builder().body(json).build())
+            fun listing(groupName: String?, healthyName: String) {
+                enqueue("""{"id":"user","userPrincipalName":"user@lab.example"}""")
+                enqueue("""{"value":[{"id":"direct","name":"Direct","owner":{"address":"other@lab.example"}}]}""")
+                enqueue("""{"id":"default"}""")
+                enqueue("""{"value":[{"id":"team"},{"id":"healthy"}]}""")
+                if (groupName == null) {
+                    server.enqueue(MockResponse.Builder().code(404).body("""{"error":{"code":"ErrorItemNotFound"}}""").build())
+                } else enqueue("""{"value":[{"id":"group-only","name":"$groupName","owner":{"address":"desk@lab.example"}}]}""")
+                enqueue("""{"value":[{"id":"healthy","name":"$healthyName"}]}""")
             }
-            enqueueListing(MockResponse.Builder().body("""{"value":[{"id":"group-only","name":"Team"}]}""").build())
+            listing("Team", "Healthy")
             signIn(key)
-            assertFalse(repo.calendars(key).first().single().selected)
-            server.enqueue(MockResponse.Builder().body("""{"value":[]}""").build())
+            assertFalse(repo.calendars(key).first().single { it.id == "group-only" }.selected)
+            enqueue("""{"value":[]}""")
             repo.select(key, "group-only", true)
-            enqueueListing(MockResponse.Builder().body("""{"value":[{"id":"group-only","name":"Renamed"}]}""").build())
-            server.enqueue(MockResponse.Builder().body("""{"value":[]}""").build())
+            listing("Renamed", "Healthy")
+            enqueue("""{"value":[]}""")
             repo.refresh(key)
-            val calendar = repo.calendars(key).first().single()
+            val calendar = repo.calendars(key).first().single { it.id == "group-only" }
             assertTrue(calendar.selected)
             assertEquals("Renamed", calendar.name)
             assertEquals("team", calendar.groupId)
             assertEquals(List(2) { "/me/calendarGroups/team/calendars/group-only/calendarView" },
-                List(10) { server.takeRequest().url.encodedPath }.filter { it.endsWith("/calendarView") })
+                List(14) { server.takeRequest().url.encodedPath }.filter { it.endsWith("/calendarView") })
 
-            enqueueListing(MockResponse.Builder().code(403).build())
+            listing(null, "Updated")
+            enqueue("""{"value":[]}""")
             repo.refresh(key)
-            assertEquals("graph_http_403", db.dao().account(key)?.lastError)
-            assertEquals(listOf(calendar), repo.calendars(key).first())
+            val account = requireNotNull(db.dao().account(key))
+            assertNull(account.lastError)
+            val rows = repo.calendars(key).first()
+            assertEquals(calendar, rows.single { it.id == "group-only" })
+            assertEquals(setOf("direct", "group-only"), rows.filter { it.hasExternalOwner }.map { it.id }.toSet())
+            assertEquals("Updated", rows.single { it.id == "healthy" }.name)
+            assertEquals(DiscoveryReport(ListingCount(1), ListingCount(2), mapOf(
+                "team" to ListingCount(0, error = "HTTP 404 · ErrorItemNotFound"),
+                "healthy" to ListingCount(1)), shared = 2), Json.decodeFromString<DiscoveryReport>(account.discoveryReport!!))
+        }
+    }
+
+    @Test fun incompletePrimaryOrGroupIndexDoesNotDeleteAnyCalendar() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            repo = CalendarRepository(db, auth, GraphClient(server.url("/")))
+            val key = add("Lab")
+            fun enqueue(body: String) = server.enqueue(MockResponse.Builder().body(body).build())
+            fun profile() = enqueue("""{"id":"user","userPrincipalName":"user@lab.example"}""")
+            val default = """{"id":"default"}"""
+            val empty = """{"value":[]}"""
+            profile()
+            enqueue("""{"value":[{"id":"direct","name":"Direct"}]}""")
+            enqueue(default)
+            enqueue("""{"value":[{"id":"g"}]}""")
+            enqueue("""{"value":[{"id":"group","name":"Team"}]}""")
+            signIn(key)
+            for (failed in listOf("primary", "groups")) {
+                profile()
+                fun index(name: String) {
+                    if (name == failed) {
+                        enqueue("""{"value":[],"@odata.nextLink":"${server.url("/page2")}"}""")
+                        server.enqueue(MockResponse.Builder().code(403).build())
+                    } else enqueue(empty)
+                }
+                index("primary")
+                enqueue(default)
+                index("groups")
+                repo.refresh(key)
+                assertEquals(setOf("direct", "group"), repo.calendars(key).first().map { it.id }.toSet())
+            }
+            profile()
+            enqueue(empty)
+            enqueue(default)
+            enqueue(empty)
+            repo.refresh(key)
+            assertTrue(repo.calendars(key).first().isEmpty())
         }
     }
 

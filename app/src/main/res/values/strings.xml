@@ -28,6 +28,13 @@
     <string name="diag_upn">UPN · %1$s</string>
     <string name="diag_expiry">Token expires · %1$s</string>
     <string name="diag_error">Last error · %1$s</string>
+    <string name="diag_scopes">Granted scopes · %1$s</string>
+    <string name="diag_shared_scope_hint">Shared calendars need the Calendars.ReadWrite.Shared permission in the app registration (Entra → API permissions). Sign in again after granting it.</string>
+    <string name="diag_groups">Calendar groups</string>
+    <string name="diag_group">Group %1$d</string>
+    <string name="diag_shared">Shared calendars (including cached) · %1$d</string>
+    <string name="diag_skipped">Skipped entries · %1$d</string>
+    <string name="diag_incomplete">Incomplete</string>
   <string name="reminders">Reminders</string>
   <string name="show_reminders">Show reminders</string>
   <string name="reminder_in">in %1$d min</string>
